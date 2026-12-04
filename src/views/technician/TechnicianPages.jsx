@@ -1,0 +1,453 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  Grid2 as Grid,
+  MenuItem,
+  Select,
+  Snackbar,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material';
+import ScannerIcon from '@mui/icons-material/Scanner';
+import VerifiedIcon from '@mui/icons-material/Verified';
+import FolderZipIcon from '@mui/icons-material/FolderZip';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
+import DownloadIcon from '@mui/icons-material/Download';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import api, { getAuthFileUrl } from '@/services/api';
+import PageHeader from '@/components/PageHeader';
+import StatCard from '@/components/StatCard';
+import StatusChip from '@/components/StatusChip';
+import SearchableSelect from '@/components/SearchableSelect';
+import OrderedTestsList from '@/components/OrderedTestsList';
+import { formatBytes, formatDateTime } from '@/utils/format';
+
+export function TechnicianDashboardPage() {
+  const router = useRouter();
+  const [data, setData] = useState(null);
+  useEffect(() => { api.get('/dashboard/summary').then((res) => setData(res.data)); }, []);
+
+  return (
+    <Box>
+      <PageHeader
+        title="CT Technician Scan Processing Dashboard"
+        subtitle="Hitachi CT patient verification, scan acquisition, manual/DICOM import, image verification, ZIP packaging & Drive upload"
+        actions={
+          <>
+            <Button variant="contained" onClick={() => router.push('/technician/scan-processing')}>Open Scan Queue</Button>
+            <Button variant="outlined" onClick={() => router.push('/technician/dicom-studies')}>DICOM Studies</Button>
+          </>
+        }
+      />
+      {data && (
+        <Grid container spacing={2.5}>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="success.main" /></Grid>
+        </Grid>
+      )}
+    </Box>
+  );
+}
+
+export function TechnicianWorkflowPage({ mode = 'all' }) {
+  const [orders, setOrders] = useState([]);
+  const [radiologists, setRadiologists] = useState([]);
+  const [importOrder, setImportOrder] = useState(null);
+  const [importFiles, setImportFiles] = useState([]);
+  const [importDesc, setImportDesc] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const load = useCallback(async () => {
+    const params = {};
+    if (mode === 'new') params.status = 'Registered';
+    if (mode === 'assigned') params.assignedToMe = 'true';
+    if (mode === 'pending') params.status = 'Registered,Verified,In Progress';
+    const [oRes, rRes] = await Promise.all([
+      api.get('/patients/orders', { params }),
+      api.get('/users/staff-directory', { params: { role: 'Radiologist' } }),
+    ]);
+    setOrders(oRes.data.orders || []);
+    setRadiologists(rRes.data.staff || []);
+  }, [mode]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const triggerAction = async (orderId, action, extra = {}) => {
+    try {
+      const res = await api.patch(`/patients/orders/${orderId}/scan-workflow`, { action, ...extra });
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Action failed.', severity: 'error' });
+    }
+  };
+
+  const handleManualImport = async (e) => {
+    e.preventDefault();
+    if (!importFiles.length) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      if (importOrder) {
+        formData.append('order_db_id', String(importOrder.id));
+        formData.append('accession_number', importOrder.accession_number || '');
+        formData.append('patient_id_dicom', importOrder.patient_id || '');
+        formData.append('patient_name_dicom', importOrder.patient_name || '');
+        formData.append('study_description', importDesc || importOrder.test_title_snapshot);
+      }
+      for (const f of importFiles) formData.append('files', f);
+      const res = await api.post('/dicom/manual-import', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      setImportOrder(null);
+      setImportFiles([]);
+      setImportDesc('');
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Manual import failed.', severity: 'error' });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const titles = {
+    new: ['New Patient List', 'Newly registered patients ready for CT technician verification'],
+    assigned: ['Assigned Patients', 'Scans assigned directly to your technician queue'],
+    pending: ['Pending Scans', 'Patients waiting for Hitachi CT scan acquisition'],
+    all: ['Scan Processing & Hitachi CT Workflow', 'Verify patient IDs, perform Hitachi CT scans, and import DICOM/CT images'],
+  };
+  const [title, subtitle] = titles[mode] || titles.all;
+
+  return (
+    <Box>
+      <PageHeader title={title} subtitle={subtitle} />
+      <Alert severity="info" sx={{ mb: 2 }}>
+        Technician workflow uses registered Patient ID, Accession Number, and Test ID directly from Reception. Financial
+        billing &amp; radiology report modification are strictly restricted for this role.
+      </Alert>
+
+      <Card>
+        <CardContent>
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Radiologist</TableCell><TableCell align="right">Hitachi CT Actions</TableCell></TableRow></TableHead>
+              <TableBody>
+                {orders.map((o) => (
+                  <TableRow key={o.id} hover>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
+                      <Typography variant="caption" color="text.secondary">{o.order_id} · ACC: {o.accession_number} · {o.age}y/{o.gender}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <OrderedTestsList
+                        orderedTests={o.ordered_tests}
+                        fallbackTitle={o.test_title_snapshot}
+                        fallbackIds={o.test_id_snapshot}
+                      />
+                    </TableCell>
+                    <TableCell><StatusChip status={o.priority} /></TableCell>
+                    <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                    <TableCell sx={{ minWidth: 195 }}>
+                      <SearchableSelect
+                        clearable
+                        placeholder="Assign Radiologist..."
+                        value={o.assigned_radiologist_id || ''}
+                        onChange={(val) =>
+                          triggerAction(o.id, 'assign', { assigned_radiologist_id: val || null })
+                        }
+                        options={[
+                          { value: '', label: 'Unassigned' },
+                          ...radiologists.map((r) => ({ value: r.id, label: r.full_name })),
+                        ]}
+                      />
+                    </TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
+                        {o.scan_status === 'Registered' && <Button size="small" variant="outlined" startIcon={<CheckCircleIcon />} onClick={() => triggerAction(o.id, 'verify_patient')}>Verify</Button>}
+                        {(o.scan_status === 'Registered' || o.scan_status === 'Verified') && <Button size="small" variant="contained" startIcon={<PlayArrowIcon />} onClick={() => triggerAction(o.id, 'start_scan')}>Start Scan</Button>}
+                        {o.scan_status === 'In Progress' && <Button size="small" variant="contained" color="secondary" onClick={() => triggerAction(o.id, 'complete_scan')}>Complete Scan</Button>}
+                        <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportOrder(o); setImportDesc(o.test_title_snapshot); setImportFiles([]); }}>Import Study</Button>
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {orders.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No patient orders in this queue.</TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
+
+      <Dialog open={Boolean(importOrder)} onClose={() => setImportOrder(null)} maxWidth="sm" fullWidth>
+        <Box component="form" onSubmit={handleManualImport}>
+          <DialogTitle>Controlled Manual Image / DICOM Import</DialogTitle>
+          <DialogContent dividers>
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Files are linked directly to <strong>{importOrder?.order_id}</strong> ({importOrder?.patient_id}).
+            </Alert>
+            <TextField fullWidth label="Study Description" value={importDesc} onChange={(e) => setImportDesc(e.target.value)} sx={{ mb: 2 }} />
+            <Button variant="outlined" component="label" fullWidth startIcon={<UploadFileIcon />} sx={{ py: 2 }}>
+              Select DICOM (.dcm) or CT Scan Images (.png, .jpg)
+              <input type="file" hidden multiple accept=".dcm,.dicom,image/*" onChange={(e) => setImportFiles(Array.from(e.target.files || []))} />
+            </Button>
+            {importFiles.length > 0 && <Typography variant="body2" color="success.main" sx={{ mt: 1.5 }}>Selected {importFiles.length} file(s)</Typography>}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setImportOrder(null)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={uploading || importFiles.length === 0}>{uploading ? 'Importing...' : 'Import & Link Study'}</Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  );
+}
+
+export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
+  const [studies, setStudies] = useState([]);
+  const [previewStudy, setPreviewStudy] = useState(null);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const load = useCallback(async () => {
+    const params = mode === 'verify' ? { verificationStatus: 'Pending' } : {};
+    const res = await api.get('/dicom/studies', { params });
+    setStudies(res.data.studies || []);
+  }, [mode]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const openPreview = async (studyId) => {
+    const res = await api.get(`/dicom/studies/${studyId}`);
+    setPreviewStudy(res.data);
+  };
+
+  const handleVerify = async (studyId, status) => {
+    try {
+      const res = await api.patch(`/dicom/studies/${studyId}/verify`, { verification_status: status });
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      setPreviewStudy(null);
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Verification failed.', severity: 'error' });
+    }
+  };
+
+  const handleGenerateZip = async (studyId) => {
+    try {
+      const res = await api.post(`/dicom/studies/${studyId}/zip`);
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'ZIP generation failed.', severity: 'error' });
+    }
+  };
+
+  return (
+    <Box>
+      <PageHeader title={mode === 'verify' ? 'Image Verification Queue' : 'DICOM & Imaging Studies'} subtitle="Verify Hitachi CT image quality and package verified studies into ZIP archives" />
+      <Card>
+        <CardContent>
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell>ZIP / Drive</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableBody>
+                {studies.map((s) => (
+                  <TableRow key={s.id} hover>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={700}>{s.patient_name || s.patient_name_dicom || 'Unmatched'}</Typography>
+                      <Typography variant="caption" color="text.secondary">{s.patient_id || s.patient_id_dicom || '—'} · {s.order_id || 'Unlinked'}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <OrderedTestsList
+                        orderedTests={s.ordered_tests}
+                        fallbackTitle={s.test_title_snapshot || s.study_description}
+                        fallbackIds={s.test_id_snapshot}
+                      />
+                      <Typography variant="caption" color="text.secondary" display="block">{s.study_uid}</Typography>
+                    </TableCell>
+                    <TableCell><StatusChip status={s.source_type} /> ({s.instance_count})</TableCell>
+                    <TableCell><StatusChip status={s.match_status} /></TableCell>
+                    <TableCell><StatusChip status={s.verification_status} /></TableCell>
+                    <TableCell>{s.archive_id ? `${s.archive_id} ${s.drive_upload_status ? `(${s.drive_upload_status})` : ''}` : '—'}</TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                        <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
+                        {s.verification_status !== 'Verified' && <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>}
+                        {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {studies.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No studies in this queue yet.</TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
+
+      <Dialog open={Boolean(previewStudy)} onClose={() => setPreviewStudy(null)} maxWidth="md" fullWidth>
+        <DialogTitle>Inspect Hitachi CT Study</DialogTitle>
+        <DialogContent dividers>
+          {previewStudy && (
+            <Grid container spacing={2}>
+              {(previewStudy.files || []).map((f) => {
+                const isImg = (f.mime_type || '').startsWith('image/');
+                return (
+                  <Grid key={f.id} size={{ xs: 12, sm: 4 }}>
+                    <Card variant="outlined"><CardContent sx={{ p: 1.5 }}>
+                      {isImg ? (
+                        <Box component="img" src={getAuthFileUrl(`/dicom/files/${f.id}`)} alt={f.original_name} sx={{ width: '100%', height: 160, objectFit: 'contain', bgcolor: '#000', borderRadius: 1 }} />
+                      ) : (
+                        <Box sx={{ height: 160, bgcolor: '#0f172a', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 1 }}><Typography variant="caption">DICOM Slice #{f.slice_number}</Typography></Box>
+                      )}
+                      <Typography variant="caption" noWrap display="block" sx={{ mt: 1 }}>{f.original_name} ({formatBytes(f.file_size)})</Typography>
+                    </CardContent></Card>
+                  </Grid>
+                );
+              })}
+            </Grid>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPreviewStudy(null)}>Close</Button>
+          {previewStudy?.study && (
+            <>
+              <Button color="error" onClick={() => handleVerify(previewStudy.study.id, 'Rejected')}>Reject</Button>
+              <Button variant="contained" color="success" onClick={() => handleVerify(previewStudy.study.id, 'Verified')}>Verify Images</Button>
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  );
+}
+
+export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
+  const [archives, setArchives] = useState([]);
+  const [uploads, setUploads] = useState([]);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const load = useCallback(async () => {
+    const [aRes, uRes] = await Promise.all([api.get('/dicom/archives'), api.get('/dicom/drive-uploads')]);
+    setArchives(aRes.data.archives || []);
+    setUploads(uRes.data.uploads || []);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleUploadDrive = async (archiveId) => {
+    try {
+      const res = await api.post(`/dicom/archives/${archiveId}/upload-drive`);
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Upload failed.', severity: 'error' });
+    }
+  };
+
+  const showHistory = mode === 'history' || mode === 'admin-drive';
+
+  return (
+    <Box>
+      <PageHeader
+        title={mode === 'archives' ? 'ZIP Archive Management' : mode === 'uploads' ? 'Google Drive Uploads' : 'Google Drive Upload History & Management'}
+        subtitle="Real ZIP packaging of verified Hitachi CT studies and delivery to Google Drive / Radiologist reporting queue"
+      />
+      {!showHistory && (
+        <Card sx={{ mb: 3 }}>
+          <CardContent>
+            <Typography variant="h6" gutterBottom>Generated Study ZIP Archives</Typography>
+            <TableContainer>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Archive ID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Files / Size</TableCell><TableCell>Drive Status</TableCell><TableCell>Created</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {archives.map((a) => (
+                    <TableRow key={a.id} hover>
+                      <TableCell><strong>{a.archive_id}</strong></TableCell>
+                      <TableCell>{a.patient_name || '—'} ({a.order_id || '—'})</TableCell>
+                      <TableCell>
+                        <OrderedTestsList
+                          orderedTests={a.ordered_tests}
+                          fallbackTitle={a.test_title_snapshot || '—'}
+                        />
+                      </TableCell>
+                      <TableCell>{a.file_count} files · {formatBytes(a.file_size)}</TableCell>
+                      <TableCell><StatusChip status={a.drive_upload_status || 'Pending'} /></TableCell>
+                      <TableCell>{formatDateTime(a.created_at)}</TableCell>
+                      <TableCell align="right">
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button size="small" variant="outlined" startIcon={<DownloadIcon />} href={getAuthFileUrl(`/dicom/archives/${a.id}/download`)}>Download ZIP</Button>
+                          {!a.drive_upload_status && <Button size="small" variant="contained" startIcon={<CloudUploadIcon />} onClick={() => handleUploadDrive(a.id)}>Upload to Drive</Button>}
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {archives.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No ZIP archives generated yet.</TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>Google Drive Upload History ({uploads.length})</Typography>
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Upload ID</TableCell><TableCell>Archive / Patient</TableCell><TableCell>Mode</TableCell><TableCell>Status</TableCell><TableCell>Notes</TableCell><TableCell>Time</TableCell></TableRow></TableHead>
+              <TableBody>
+                {uploads.map((u) => (
+                  <TableRow key={u.id} hover>
+                    <TableCell><strong>{u.upload_id}</strong></TableCell>
+                    <TableCell>{u.archive_id} · {u.patient_name || '—'} ({u.order_id || '—'})</TableCell>
+                    <TableCell>{u.upload_mode}</TableCell>
+                    <TableCell><StatusChip status={u.upload_status} /></TableCell>
+                    <TableCell sx={{ maxWidth: 320 }}><Typography variant="caption" color="text.secondary">{u.error_message || u.drive_web_link || '—'}</Typography></TableCell>
+                    <TableCell>{formatDateTime(u.uploaded_at)}</TableCell>
+                  </TableRow>
+                ))}
+                {uploads.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No Drive uploads recorded yet.</TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4500} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  );
+}

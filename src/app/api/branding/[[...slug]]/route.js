@@ -1,0 +1,358 @@
+import { NextResponse } from 'next/server';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import pool from '@/lib/database/pool';
+import { requireAuth } from '@/lib/auth/serverAuth';
+import { logActivity } from '@/lib/utils/auditLogger';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const BRANDING_PASSWORD = 'DildilPakistan786@786@waqas';
+const BRANDING_DIR = path.resolve(process.cwd(), 'uploads', 'branding');
+
+const DEFAULT_BRANDING = {
+  hospital_name: 'Rahat City Scan Center',
+  tagline: 'Precision CT Imaging & Diagnostic Excellence',
+  phone_primary: '+92-300-5550100',
+  phone_secondary: '',
+  email: 'info@rahatscan.com',
+  website: '',
+  address: 'Main Medical Complex, City Road',
+  registration_no: '',
+  receipt_header_note: 'Hitachi CT Scan & Diagnostic Imaging Services',
+  receipt_footer_note: 'Thank you for visiting. Please bring this receipt when collecting your report.',
+  logo_file: '',
+};
+
+const BRANDING_KEYS = [
+  'hospital_name',
+  'tagline',
+  'phone_primary',
+  'phone_secondary',
+  'email',
+  'website',
+  'address',
+  'registration_no',
+  'receipt_header_note',
+  'receipt_footer_note',
+  'logo_file',
+];
+
+function verifyBrandingPassword(candidate) {
+  if (typeof candidate !== 'string') return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(BRANDING_PASSWORD, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function loadBrandingFromDb() {
+  const dbKeys = [
+    ...BRANDING_KEYS.map((k) => `branding_${k}`),
+    'center_name',
+    'center_address',
+    'center_phone',
+    'center_email',
+  ];
+  const placeholders = dbKeys.map(() => '?').join(',');
+  const [rows] = await pool.query(
+    `SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN (${placeholders})`,
+    dbKeys
+  );
+  const map = Object.fromEntries(rows.map((r) => [r.setting_key, r.setting_value]));
+
+  const branding = {
+    hospital_name: map.branding_hospital_name || map.center_name || DEFAULT_BRANDING.hospital_name,
+    tagline: map.branding_tagline ?? DEFAULT_BRANDING.tagline,
+    phone_primary: map.branding_phone_primary || map.center_phone || DEFAULT_BRANDING.phone_primary,
+    phone_secondary: map.branding_phone_secondary ?? DEFAULT_BRANDING.phone_secondary,
+    email: map.branding_email || map.center_email || DEFAULT_BRANDING.email,
+    website: map.branding_website ?? DEFAULT_BRANDING.website,
+    address: map.branding_address || map.center_address || DEFAULT_BRANDING.address,
+    registration_no: map.branding_registration_no ?? DEFAULT_BRANDING.registration_no,
+    receipt_header_note: map.branding_receipt_header_note ?? DEFAULT_BRANDING.receipt_header_note,
+    receipt_footer_note: map.branding_receipt_footer_note ?? DEFAULT_BRANDING.receipt_footer_note,
+    logo_file: map.branding_logo_file || '',
+  };
+
+  let logoExists = false;
+  if (branding.logo_file) {
+    const full = path.resolve(BRANDING_DIR, path.basename(branding.logo_file));
+    logoExists = full.startsWith(BRANDING_DIR) && fs.existsSync(full);
+  }
+
+  return {
+    ...branding,
+    logo_url: logoExists ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_file)}` : '',
+  };
+}
+
+async function upsertSetting(key, value, description, userId) {
+  await pool.query(
+    `INSERT INTO system_settings (setting_key, setting_value, category, description, updated_by)
+     VALUES (?, ?, 'Branding', ?, ?)
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
+    [key, String(value ?? ''), description, userId]
+  );
+}
+
+export async function GET(request, context) {
+  const { slug = [] } = await context.params;
+
+  // GET /api/branding/logo — serves the uploaded hospital logo image
+  if (slug.length === 1 && slug[0] === 'logo') {
+    try {
+      const [[row]] = await pool.query(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
+      );
+      const fileName = row?.setting_value ? path.basename(row.setting_value) : '';
+      if (!fileName) {
+        return NextResponse.json({ message: 'No logo uploaded.' }, { status: 404 });
+      }
+      const fullPath = path.resolve(BRANDING_DIR, fileName);
+      if (!fullPath.startsWith(BRANDING_DIR) || !fs.existsSync(fullPath)) {
+        return NextResponse.json({ message: 'Logo file not found.' }, { status: 404 });
+      }
+      const ext = path.extname(fileName).toLowerCase();
+      const mimeMap = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.svg': 'image/svg+xml',
+        '.gif': 'image/gif',
+      };
+      const buf = fs.readFileSync(fullPath);
+      return new NextResponse(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': mimeMap[ext] || 'image/png',
+          'Content-Length': String(buf.length),
+          'Cache-Control': 'public, max-age=60',
+        },
+      });
+    } catch (err) {
+      console.error('[Branding] Logo fetch error:', err);
+      return NextResponse.json({ message: 'Failed to load logo.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/branding — readable by any authenticated role for receipts & reports
+  if (slug.length === 0) {
+    const auth = await requireAuth(request);
+    if (auth.error) return auth.error;
+    try {
+      const branding = await loadBrandingFromDb();
+      return NextResponse.json({ branding });
+    } catch (err) {
+      console.error('[Branding] Fetch error:', err);
+      return NextResponse.json({ message: 'Failed to load branding settings.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function POST(request, context) {
+  const { slug = [] } = await context.params;
+  const auth = await requireAuth(request, ['Admin']);
+  if (auth.error) return auth.error;
+
+  // POST /api/branding/verify — unlock Admin Branding page
+  if (slug.length === 1 && slug[0] === 'verify') {
+    const body = await request.json().catch(() => ({}));
+    if (!verifyBrandingPassword(body.branding_password || '')) {
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'BRANDING_UNLOCK_FAILED',
+        module: 'Branding',
+        entityType: 'Branding',
+        entityId: 'branding_gate',
+      });
+      return NextResponse.json({ message: 'Invalid branding password. Access denied.' }, { status: 403 });
+    }
+
+    await logActivity({
+      request,
+      user: auth.user,
+      action: 'BRANDING_UNLOCKED',
+      module: 'Branding',
+      entityType: 'Branding',
+      entityId: 'branding_gate',
+    });
+
+    const branding = await loadBrandingFromDb();
+    return NextResponse.json({ verified: true, branding });
+  }
+
+  // POST /api/branding/logo — upload hospital logo image (requires branding password)
+  if (slug.length === 1 && slug[0] === 'logo') {
+    try {
+      const formData = await request.formData();
+      const pwd = String(formData.get('branding_password') || '');
+      if (!verifyBrandingPassword(pwd)) {
+        return NextResponse.json({ message: 'Invalid branding password.' }, { status: 403 });
+      }
+
+      const file = formData.get('logo');
+      if (!file || typeof file.arrayBuffer !== 'function') {
+        return NextResponse.json({ message: 'Please select an image file to upload.' }, { status: 400 });
+      }
+
+      const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'image/gif'];
+      if (file.type && !allowedTypes.includes(file.type)) {
+        return NextResponse.json(
+          { message: 'Unsupported logo format. Please upload PNG, JPG, WEBP, or SVG.' },
+          { status: 400 }
+        );
+      }
+
+      const buf = Buffer.from(await file.arrayBuffer());
+      if (buf.length > 5 * 1024 * 1024) {
+        return NextResponse.json({ message: 'Logo image must be smaller than 5 MB.' }, { status: 400 });
+      }
+
+      fs.mkdirSync(BRANDING_DIR, { recursive: true });
+      const origExt = path.extname(file.name || '').toLowerCase() || '.png';
+      const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif'].includes(origExt) ? origExt : '.png';
+      const fileName = `hospital_logo_${Date.now()}${safeExt}`;
+      fs.writeFileSync(path.join(BRANDING_DIR, fileName), buf);
+
+      // Clean up previous logo file if any
+      const [[prev]] = await pool.query(
+        "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
+      );
+      if (prev?.setting_value) {
+        const oldPath = path.resolve(BRANDING_DIR, path.basename(prev.setting_value));
+        if (oldPath.startsWith(BRANDING_DIR) && fs.existsSync(oldPath)) {
+          try {
+            fs.unlinkSync(oldPath);
+          } catch {
+            // ignore cleanup failure
+          }
+        }
+      }
+
+      await upsertSetting('branding_logo_file', fileName, 'Uploaded hospital/center logo filename', auth.user.id);
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'BRANDING_LOGO_UPDATED',
+        module: 'Branding',
+        entityType: 'Branding',
+        entityId: fileName,
+      });
+
+      const branding = await loadBrandingFromDb();
+      return NextResponse.json({ message: 'Hospital logo uploaded successfully.', branding });
+    } catch (err) {
+      console.error('[Branding] Logo upload error:', err);
+      return NextResponse.json({ message: 'Failed to upload hospital logo.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function PUT(request, context) {
+  const { slug = [] } = await context.params;
+  if (slug.length !== 0) return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+
+  const auth = await requireAuth(request, ['Admin']);
+  if (auth.error) return auth.error;
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    if (!verifyBrandingPassword(body.branding_password || '')) {
+      return NextResponse.json({ message: 'Invalid branding password. Changes were not saved.' }, { status: 403 });
+    }
+
+    const hospitalName = String(body.hospital_name || '').trim();
+    if (!hospitalName) {
+      return NextResponse.json({ message: 'Hospital / Center Name is required.' }, { status: 400 });
+    }
+
+    const fieldsToSave = [
+      ['branding_hospital_name', hospitalName, 'Hospital / Scan Center official name'],
+      ['branding_tagline', String(body.tagline || '').trim(), 'Hospital / Scan Center tagline'],
+      ['branding_phone_primary', String(body.phone_primary || '').trim(), 'Primary phone number'],
+      ['branding_phone_secondary', String(body.phone_secondary || '').trim(), 'Secondary / WhatsApp phone number'],
+      ['branding_email', String(body.email || '').trim(), 'Official email address'],
+      ['branding_website', String(body.website || '').trim(), 'Hospital website URL'],
+      ['branding_address', String(body.address || '').trim(), 'Hospital full physical address'],
+      ['branding_registration_no', String(body.registration_no || '').trim(), 'Registration / License / NTN number'],
+      ['branding_receipt_header_note', String(body.receipt_header_note || '').trim(), 'Receipt header notice'],
+      ['branding_receipt_footer_note', String(body.receipt_footer_note || '').trim(), 'Receipt footer notice'],
+      // Keep legacy center_* keys synchronized automatically
+      ['center_name', hospitalName, 'Diagnostic imaging center official name'],
+      ['center_address', String(body.address || '').trim(), 'Center physical address for receipts and reports'],
+      ['center_phone', String(body.phone_primary || '').trim(), 'Center reception contact phone'],
+      ['center_email', String(body.email || '').trim(), 'Center contact email'],
+    ];
+
+    for (const [key, val, desc] of fieldsToSave) {
+      await upsertSetting(key, val, desc, auth.user.id);
+    }
+
+    await logActivity({
+      request,
+      user: auth.user,
+      action: 'BRANDING_UPDATED',
+      module: 'Branding',
+      entityType: 'Branding',
+      entityId: hospitalName,
+      newValues: { hospital_name: hospitalName, tagline: body.tagline, phone_primary: body.phone_primary },
+    });
+
+    const branding = await loadBrandingFromDb();
+    return NextResponse.json({ message: 'Branding & receipt details saved successfully.', branding });
+  } catch (err) {
+    console.error('[Branding] Save error:', err);
+    return NextResponse.json({ message: 'Failed to save branding settings.' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request, context) {
+  const { slug = [] } = await context.params;
+  if (slug.length !== 1 || slug[0] !== 'logo') {
+    return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+  }
+
+  const auth = await requireAuth(request, ['Admin']);
+  if (auth.error) return auth.error;
+
+  const pwd = request.headers.get('x-branding-password') || '';
+  if (!verifyBrandingPassword(pwd)) {
+    return NextResponse.json({ message: 'Invalid branding password.' }, { status: 403 });
+  }
+
+  try {
+    const [[prev]] = await pool.query(
+      "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
+    );
+    if (prev?.setting_value) {
+      const oldPath = path.resolve(BRANDING_DIR, path.basename(prev.setting_value));
+      if (oldPath.startsWith(BRANDING_DIR) && fs.existsSync(oldPath)) {
+        fs.unlinkSync(oldPath);
+      }
+    }
+    await upsertSetting('branding_logo_file', '', 'Uploaded hospital/center logo filename', auth.user.id);
+    await logActivity({
+      request,
+      user: auth.user,
+      action: 'BRANDING_LOGO_REMOVED',
+      module: 'Branding',
+      entityType: 'Branding',
+      entityId: 'logo',
+    });
+
+    const branding = await loadBrandingFromDb();
+    return NextResponse.json({ message: 'Hospital logo removed.', branding });
+  } catch (err) {
+    console.error('[Branding] Remove logo error:', err);
+    return NextResponse.json({ message: 'Failed to remove logo.' }, { status: 500 });
+  }
+}

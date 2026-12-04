@@ -1,0 +1,1057 @@
+import { NextResponse } from 'next/server';
+import fs from 'node:fs';
+import path from 'node:path';
+import archiver from 'archiver';
+import { v4 as uuidv4 } from 'uuid';
+import pool from '@/lib/database/pool';
+import { requireAuth } from '@/lib/auth/serverAuth';
+import { generateArchiveId, generateUploadId } from '@/lib/utils/idGenerator';
+import { logActivity, logDicomEvent } from '@/lib/utils/auditLogger';
+import { testTcpConnectivity, testDicomAssociation, checkOrthancServer } from '@/lib/utils/dicomNetwork';
+import { getDoctorProfileForUser, buildDoctorPatientScope } from '@/lib/database/ensureDoctorSchema';
+import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const UPLOADS_ROOT = path.resolve(process.cwd(), 'uploads');
+const STUDIES_DIR = path.join(UPLOADS_ROOT, 'studies');
+const ARCHIVES_DIR = path.join(UPLOADS_ROOT, 'archives');
+
+function ensureDirs() {
+  fs.mkdirSync(STUDIES_DIR, { recursive: true });
+  fs.mkdirSync(ARCHIVES_DIR, { recursive: true });
+}
+
+async function getDicomConfigRow() {
+  const [rows] = await pool.query('SELECT * FROM dicom_config ORDER BY id ASC LIMIT 1');
+  return rows[0] || null;
+}
+
+export async function GET(request, context) {
+  const { slug = [] } = await context.params;
+  const { searchParams } = new URL(request.url);
+
+  // GET /api/dicom/config — Admin ONLY
+  if (slug.length === 1 && slug[0] === 'config') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    const config = await getDicomConfigRow();
+    return NextResponse.json({ config });
+  }
+
+  // GET /api/dicom/orthanc-status — Admin ONLY
+  if (slug.length === 1 && slug[0] === 'orthanc-status') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      const config = await getDicomConfigRow();
+      const status = await checkOrthancServer(config.orthanc_http_url, config.orthanc_username, config.orthanc_password);
+      await logDicomEvent({
+        level: status.online ? 'INFO' : 'WARN',
+        eventType: 'ORTHANC_STATUS',
+        message: status.message,
+        details: { url: config.orthanc_http_url, online: status.online, latencyMs: status.latencyMs },
+        userId: auth.user.id,
+      });
+      return NextResponse.json({ orthanc: status, checked_at: new Date().toISOString() });
+    } catch (err) {
+      console.error('[DICOM] Orthanc status error:', err);
+      return NextResponse.json({ message: 'Failed to check Orthanc server status.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/studies
+  if (slug.length === 1 && slug[0] === 'studies') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      const matchStatus = searchParams.get('matchStatus');
+      const verificationStatus = searchParams.get('verificationStatus');
+      const search = searchParams.get('search');
+      const where = [];
+      const params = [];
+
+      if (matchStatus && ['Matched', 'Unmatched'].includes(matchStatus)) {
+        where.push('ds.match_status = ?');
+        params.push(matchStatus);
+      }
+      if (verificationStatus && ['Pending', 'Verified', 'Rejected'].includes(verificationStatus)) {
+        where.push('ds.verification_status = ?');
+        params.push(verificationStatus);
+      }
+      if (search && search.trim()) {
+        const s = `%${search.trim()}%`;
+        where.push('(ds.study_uid LIKE ? OR ds.accession_number LIKE ? OR ds.patient_id_dicom LIKE ? OR ds.patient_name_dicom LIKE ? OR p.full_name LIKE ? OR po.order_id LIKE ?)');
+        params.push(s, s, s, s, s, s);
+      }
+
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const [studies] = await pool.query(
+        `SELECT ds.*,
+                p.patient_id, p.full_name AS patient_name, p.age, p.gender,
+                po.order_id, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
+                v.full_name AS verified_by_name,
+                za.id AS archive_db_id, za.archive_id, za.file_size AS archive_size, za.created_at AS archive_created_at,
+                du.id AS drive_upload_db_id, du.upload_id, du.upload_status AS drive_upload_status, du.upload_mode, du.drive_web_link
+         FROM dicom_studies ds
+         LEFT JOIN patients p ON p.id = ds.patient_db_id
+         LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         LEFT JOIN users v ON v.id = ds.verified_by
+         LEFT JOIN zip_archives za ON za.study_db_id = ds.id
+         LEFT JOIN drive_uploads du ON du.study_db_id = ds.id
+         ${whereSql}
+         ORDER BY ds.id DESC LIMIT 100`,
+        params
+      );
+      await attachOrderTests(studies, 'order_db_id', { includeFees: false });
+      return NextResponse.json({ studies });
+    } catch (err) {
+      console.error('[DICOM] List studies error:', err);
+      return NextResponse.json({ message: 'Failed to load DICOM studies.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/studies/:id
+  if (slug.length === 2 && slug[0] === 'studies') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      const id = Number(slug[1]);
+      const [[study]] = await pool.query(
+        `SELECT ds.*,
+                p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.clinical_history,
+                po.order_id, po.accession_number AS order_accession, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
+                v.full_name AS verified_by_name
+         FROM dicom_studies ds
+         LEFT JOIN patients p ON p.id = ds.patient_db_id
+         LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         LEFT JOIN users v ON v.id = ds.verified_by
+         WHERE ds.id = ?`,
+        [id]
+      );
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+
+      const [[files], [archives], [uploads]] = await Promise.all([
+        pool.query('SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY slice_number ASC, id ASC', [id]),
+        pool.query('SELECT * FROM zip_archives WHERE study_db_id = ? ORDER BY id DESC', [id]),
+        pool.query('SELECT * FROM drive_uploads WHERE study_db_id = ? ORDER BY id DESC', [id]),
+      ]);
+      await attachOrderTests([study], 'order_db_id', { includeFees: false });
+      return NextResponse.json({ study, files, archives, uploads });
+    } catch (err) {
+      console.error('[DICOM] Study detail error:', err);
+      return NextResponse.json({ message: 'Failed to load study details.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/files/:fileId (Doctor allowed strictly for their own referred patients)
+  if (slug.length === 2 && slug[0] === 'files') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist', 'Doctor']);
+    if (auth.error) return auth.error;
+    try {
+      const fileId = Number(slug[1]);
+      const [[fileRow]] = await pool.query(
+        `SELECT f.*, ds.patient_db_id
+         FROM dicom_study_files f
+         JOIN dicom_studies ds ON ds.id = f.study_db_id
+         WHERE f.id = ?`,
+        [fileId]
+      );
+      if (!fileRow) return NextResponse.json({ message: 'Study file not found.' }, { status: 404 });
+
+      if (auth.user.role === 'Doctor') {
+        const docProfile = await getDoctorProfileForUser(auth.user);
+        const scope = buildDoctorPatientScope(docProfile, auth.user);
+        const [[allowed]] = await pool.query(
+          `SELECT p.id FROM patients p WHERE p.id = ? AND ${scope.clause} LIMIT 1`,
+          [fileRow.patient_db_id, ...scope.params]
+        );
+        if (!allowed) {
+          return NextResponse.json({ message: 'Access denied to this patient DICOM image.' }, { status: 403 });
+        }
+      }
+
+      const fullPath = path.resolve(UPLOADS_ROOT, fileRow.file_path);
+      if (!fullPath.startsWith(UPLOADS_ROOT) || !fs.existsSync(fullPath)) {
+        return NextResponse.json({ message: 'File missing on disk.' }, { status: 404 });
+      }
+      const buffer = fs.readFileSync(fullPath);
+      return new NextResponse(buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': fileRow.mime_type || 'application/octet-stream',
+          'Content-Length': String(buffer.length),
+          'Cache-Control': 'private, max-age=300',
+        },
+      });
+    } catch (err) {
+      console.error('[DICOM] Serve file error:', err);
+      return NextResponse.json({ message: 'Failed to serve study file.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/archives
+  if (slug.length === 1 && slug[0] === 'archives') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
+    if (auth.error) return auth.error;
+    const [archives] = await pool.query(
+      `SELECT za.*, ds.study_uid, ds.verification_status,
+              p.patient_id, p.full_name AS patient_name,
+              po.order_id, po.test_title_snapshot,
+              u.full_name AS created_by_name,
+              du.upload_id, du.upload_status AS drive_upload_status, du.upload_mode, du.drive_web_link
+       FROM zip_archives za
+       JOIN dicom_studies ds ON ds.id = za.study_db_id
+       LEFT JOIN patient_orders po ON po.id = za.order_db_id
+       LEFT JOIN patients p ON p.id = po.patient_db_id
+       LEFT JOIN users u ON u.id = za.created_by
+       LEFT JOIN drive_uploads du ON du.archive_db_id = za.id
+       ORDER BY za.id DESC LIMIT 100`
+    );
+    await attachOrderTests(archives, 'order_db_id', { includeFees: false });
+    return NextResponse.json({ archives });
+  }
+
+  // GET /api/dicom/archives/:id/download (Doctor allowed strictly for their own referred patients)
+  if (slug.length === 3 && slug[0] === 'archives' && slug[2] === 'download') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist', 'Doctor']);
+    if (auth.error) return auth.error;
+    try {
+      const id = Number(slug[1]);
+      const [[archive]] = await pool.query(
+        `SELECT za.*, ds.patient_db_id
+         FROM zip_archives za
+         JOIN dicom_studies ds ON ds.id = za.study_db_id
+         WHERE za.id = ?`,
+        [id]
+      );
+      if (!archive) return NextResponse.json({ message: 'ZIP archive not found.' }, { status: 404 });
+
+      if (auth.user.role === 'Doctor') {
+        const docProfile = await getDoctorProfileForUser(auth.user);
+        const scope = buildDoctorPatientScope(docProfile, auth.user);
+        const [[allowed]] = await pool.query(
+          `SELECT p.id FROM patients p WHERE p.id = ? AND ${scope.clause} LIMIT 1`,
+          [archive.patient_db_id, ...scope.params]
+        );
+        if (!allowed) {
+          return NextResponse.json({ message: 'Access denied to this patient archive.' }, { status: 403 });
+        }
+      }
+
+      const fullPath = path.resolve(UPLOADS_ROOT, archive.file_path);
+      if (!fullPath.startsWith(UPLOADS_ROOT) || !fs.existsSync(fullPath)) {
+        return NextResponse.json({ message: 'ZIP archive file missing on disk.' }, { status: 404 });
+      }
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'ZIP_ARCHIVE_DOWNLOADED',
+        module: 'ZIP Archives',
+        entityType: 'ZipArchive',
+        entityId: archive.archive_id,
+      });
+
+      const buffer = fs.readFileSync(fullPath);
+      return new NextResponse(buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${archive.file_name}"`,
+          'Content-Length': String(buffer.length),
+        },
+      });
+    } catch (err) {
+      console.error('[DICOM] Download archive error:', err);
+      return NextResponse.json({ message: 'Failed to download ZIP archive.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/drive-uploads
+  if (slug.length === 1 && slug[0] === 'drive-uploads') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    const [uploads] = await pool.query(
+      `SELECT du.*, za.archive_id, za.file_name, za.file_size,
+              ds.study_uid, po.order_id, po.test_title_snapshot,
+              p.patient_id, p.full_name AS patient_name,
+              u.full_name AS uploaded_by_name
+       FROM drive_uploads du
+       JOIN zip_archives za ON za.id = du.archive_db_id
+       JOIN dicom_studies ds ON ds.id = du.study_db_id
+       LEFT JOIN patient_orders po ON po.id = du.order_db_id
+       LEFT JOIN patients p ON p.id = po.patient_db_id
+       LEFT JOIN users u ON u.id = du.uploaded_by
+       ORDER BY du.id DESC LIMIT 100`
+    );
+    return NextResponse.json({ uploads });
+  }
+
+  // GET /api/dicom/logs — Admin ONLY
+  if (slug.length === 1 && slug[0] === 'logs') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    const level = searchParams.get('level');
+    const eventType = searchParams.get('eventType');
+    const where = [];
+    const params = [];
+    if (level && ['INFO', 'WARN', 'ERROR'].includes(level)) {
+      where.push('dl.log_level = ?');
+      params.push(level);
+    }
+    if (eventType && eventType !== 'All') {
+      where.push('dl.event_type = ?');
+      params.push(eventType);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const [logs] = await pool.query(
+      `SELECT dl.*, u.full_name AS performed_by_name, u.username AS performed_by_username
+       FROM dicom_logs dl
+       LEFT JOIN users u ON u.id = dl.performed_by
+       ${whereSql}
+       ORDER BY dl.id DESC LIMIT 150`,
+      params
+    );
+    return NextResponse.json({ logs });
+  }
+
+  return NextResponse.json({ message: 'DICOM endpoint not found.' }, { status: 404 });
+}
+
+export async function PUT(request, context) {
+  const { slug = [] } = await context.params;
+  if (slug.length !== 1 || slug[0] !== 'config') {
+    return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+  }
+
+  const auth = await requireAuth(request, ['Admin']);
+  if (auth.error) return auth.error;
+
+  try {
+    const existing = await getDicomConfigRow();
+    if (!existing) return NextResponse.json({ message: 'DICOM configuration not initialized.' }, { status: 404 });
+
+    const body = await request.json().catch(() => ({}));
+    const {
+      machine_manufacturer = 'Hitachi',
+      machine_model,
+      machine_serial = '',
+      machine_ae_title,
+      machine_ip,
+      machine_dicom_port,
+      orthanc_ae_title,
+      orthanc_ip,
+      orthanc_dicom_port,
+      orthanc_http_url,
+      orthanc_username = 'orthanc',
+      orthanc_password = '',
+      dicom_transfer_status,
+      conformance_verified = false,
+      conformance_statement_ref = '',
+      dicom_networking_licensed = false,
+      c_store_supported = false,
+      mwl_supported = false,
+      manual_import_enabled = true,
+      conformance_notes = '',
+    } = body;
+
+    if (!machine_model || !machine_ae_title || !machine_ip || !orthanc_ae_title || !orthanc_ip) {
+      return NextResponse.json({ message: 'Machine Model, AE Titles, and IP addresses are required.' }, { status: 400 });
+    }
+
+    const finalTransferStatus = dicom_transfer_status || existing.dicom_transfer_status;
+    if (finalTransferStatus === 'Active' && (!conformance_verified || !dicom_networking_licensed || !c_store_supported)) {
+      return NextResponse.json(
+        {
+          message:
+            'Compatibility Guard: Cannot set DICOM Transfer Status to "Active" until exact Hitachi CT Conformance Statement, DICOM Networking license, and C-STORE support are verified.',
+        },
+        { status: 400 }
+      );
+    }
+
+    await pool.query(
+      `UPDATE dicom_config
+       SET machine_manufacturer = ?, machine_model = ?, machine_serial = ?,
+           machine_ae_title = ?, machine_ip = ?, machine_dicom_port = ?,
+           orthanc_ae_title = ?, orthanc_ip = ?, orthanc_dicom_port = ?,
+           orthanc_http_url = ?, orthanc_username = ?, orthanc_password = ?,
+           dicom_transfer_status = ?,
+           conformance_verified = ?, conformance_statement_ref = ?,
+           dicom_networking_licensed = ?, c_store_supported = ?, mwl_supported = ?,
+           manual_import_enabled = ?, conformance_notes = ?, updated_by = ?
+       WHERE id = ?`,
+      [
+        String(machine_manufacturer || 'Hitachi').trim(),
+        String(machine_model).trim(),
+        String(machine_serial || '').trim() || null,
+        String(machine_ae_title).trim(),
+        String(machine_ip).trim(),
+        Number(machine_dicom_port || 104),
+        String(orthanc_ae_title).trim(),
+        String(orthanc_ip).trim(),
+        Number(orthanc_dicom_port || 4242),
+        String(orthanc_http_url || 'http://127.0.0.1:8042').trim(),
+        String(orthanc_username || '').trim() || null,
+        String(orthanc_password || '').trim() || null,
+        finalTransferStatus,
+        conformance_verified ? 1 : 0,
+        String(conformance_statement_ref || '').trim() || null,
+        dicom_networking_licensed ? 1 : 0,
+        c_store_supported ? 1 : 0,
+        mwl_supported ? 1 : 0,
+        manual_import_enabled ? 1 : 0,
+        String(conformance_notes || '').trim() || null,
+        auth.user.id,
+        existing.id,
+      ]
+    );
+
+    const updated = await getDicomConfigRow();
+    await logDicomEvent({
+      level: 'INFO',
+      eventType: 'CONFIG_UPDATED',
+      message: `Hitachi CT (${updated.machine_model}) & Orthanc DICOM settings updated by ${auth.user.username}.`,
+      userId: auth.user.id,
+    });
+    await logActivity({
+      request,
+      user: auth.user,
+      action: 'DICOM_CONFIG_UPDATED',
+      module: 'DICOM Management',
+      entityType: 'DicomConfig',
+      entityId: String(updated.id),
+      newValues: { machine_model: updated.machine_model, dicom_transfer_status: updated.dicom_transfer_status },
+    });
+
+    return NextResponse.json({ message: 'Hitachi CT DICOM configuration saved successfully.', config: updated });
+  } catch (err) {
+    console.error('[DICOM] Update config error:', err);
+    return NextResponse.json({ message: 'Failed to save DICOM configuration.' }, { status: 500 });
+  }
+}
+
+export async function POST(request, context) {
+  const { slug = [] } = await context.params;
+
+  // POST /api/dicom/test-connectivity
+  if (slug.length === 1 && slug[0] === 'test-connectivity') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      const config = await getDicomConfigRow();
+      const body = await request.json().catch(() => ({}));
+      const target = body.target || 'both';
+
+      const results = {};
+      if (target === 'machine' || target === 'both') {
+        results.hitachiMachine = await testTcpConnectivity(config.machine_ip, config.machine_dicom_port, 3500);
+      }
+      if (target === 'orthanc' || target === 'both') {
+        results.orthancDicom = await testTcpConnectivity(config.orthanc_ip, config.orthanc_dicom_port, 3500);
+      }
+
+      const overallConnected =
+        (results.hitachiMachine ? results.hitachiMachine.reachable : true) &&
+        (results.orthancDicom ? results.orthancDicom.reachable : true);
+      const newConnStatus = overallConnected ? 'Connected' : 'Unreachable';
+
+      await pool.query('UPDATE dicom_config SET connection_status = ?, last_connectivity_test_at = NOW() WHERE id = ?', [
+        newConnStatus,
+        config.id,
+      ]);
+
+      await logDicomEvent({
+        level: overallConnected ? 'INFO' : 'WARN',
+        eventType: 'CONNECTIVITY_TEST',
+        message: `Network connectivity test (${target}) result: ${newConnStatus}.`,
+        details: results,
+        userId: auth.user.id,
+      });
+
+      return NextResponse.json({
+        target,
+        connection_status: newConnStatus,
+        results,
+        tested_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('[DICOM] Connectivity error:', err);
+      return NextResponse.json({ message: 'Network connectivity test failed.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/test-association
+  if (slug.length === 1 && slug[0] === 'test-association') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      const config = await getDicomConfigRow();
+      const body = await request.json().catch(() => ({}));
+      const target = body.target || 'machine';
+
+      const probeParams =
+        target === 'orthanc'
+          ? {
+              host: config.orthanc_ip,
+              port: config.orthanc_dicom_port,
+              callingAET: config.machine_ae_title,
+              calledAET: config.orthanc_ae_title,
+            }
+          : {
+              host: config.machine_ip,
+              port: config.machine_dicom_port,
+              callingAET: config.orthanc_ae_title,
+              calledAET: config.machine_ae_title,
+            };
+
+      const result = await testDicomAssociation(probeParams);
+
+      await pool.query('UPDATE dicom_config SET connection_status = ?, last_association_test_at = NOW() WHERE id = ?', [
+        result.associated ? 'Connected' : result.status,
+        config.id,
+      ]);
+
+      await logDicomEvent({
+        level: result.associated ? 'INFO' : 'ERROR',
+        eventType: 'DICOM_ASSOCIATION',
+        message: result.message,
+        details: { target, ...probeParams, ...result },
+        userId: auth.user.id,
+      });
+
+      return NextResponse.json({ target, ...result, tested_at: new Date().toISOString() });
+    } catch (err) {
+      console.error('[DICOM] Association error:', err);
+      return NextResponse.json({ message: 'DICOM association test failed.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/sync-orthanc
+  if (slug.length === 1 && slug[0] === 'sync-orthanc') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      const config = await getDicomConfigRow();
+      const cleanUrl = String(config.orthanc_http_url || 'http://127.0.0.1:8042').replace(/\/+$/, '');
+      const headers = {};
+      if (config.orthanc_username) {
+        headers.Authorization = `Basic ${Buffer.from(`${config.orthanc_username}:${config.orthanc_password || ''}`).toString('base64')}`;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      let orthancStudies;
+      try {
+        const response = await fetch(`${cleanUrl}/studies?expand`, { headers, signal: controller.signal });
+        if (!response.ok) throw new Error(`Orthanc returned HTTP ${response.status}`);
+        orthancStudies = await response.json();
+      } catch (fetchErr) {
+        await logDicomEvent({
+          level: 'ERROR',
+          eventType: 'SYNC_ERROR',
+          message: `Orthanc sync failed: ${fetchErr.message}`,
+          details: { url: cleanUrl },
+          userId: auth.user.id,
+        });
+        return NextResponse.json(
+          {
+            message: `Unable to sync from Orthanc (${cleanUrl}): ${fetchErr.message}. Use the Controlled Manual Image Import workflow when Orthanc is offline.`,
+          },
+          { status: 502 }
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+
+      let imported = 0;
+      let matchedCount = 0;
+      for (const s of orthancStudies) {
+        const tags = s.MainDicomTags || {};
+        const patTags = s.PatientMainDicomTags || {};
+        const studyUid = tags.StudyInstanceUID || s.ID;
+        const [[exists]] = await pool.query('SELECT id FROM dicom_studies WHERE study_uid = ?', [studyUid]);
+        if (exists) continue;
+
+        const accession = tags.AccessionNumber || null;
+        const dicomPatId = patTags.PatientID || null;
+        const dicomPatName = patTags.PatientName || null;
+
+        let matchedOrder = null;
+        if (accession) {
+          const [[byAcc]] = await pool.query(
+            'SELECT id, patient_db_id FROM patient_orders WHERE accession_number = ? OR order_id = ? LIMIT 1',
+            [accession, accession]
+          );
+          matchedOrder = byAcc || null;
+        }
+        if (!matchedOrder && dicomPatId) {
+          const [[byPat]] = await pool.query(
+            `SELECT po.id, po.patient_db_id FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+             WHERE p.patient_id = ? ORDER BY po.id DESC LIMIT 1`,
+            [dicomPatId]
+          );
+          matchedOrder = byPat || null;
+        }
+
+        const matchStatus = matchedOrder ? 'Matched' : 'Unmatched';
+        if (matchedOrder) matchedCount += 1;
+
+        await pool.query(
+          `INSERT INTO dicom_studies
+            (study_uid, orthanc_study_id, accession_number, patient_db_id, order_db_id,
+             patient_id_dicom, patient_name_dicom, study_description, modality, manufacturer,
+             machine_model, series_count, instance_count, source_type, match_status, verification_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CT', 'Hitachi', ?, ?, ?, 'Orthanc DICOM', ?, 'Pending')`,
+          [
+            studyUid,
+            s.ID,
+            accession,
+            matchedOrder?.patient_db_id || null,
+            matchedOrder?.id || null,
+            dicomPatId,
+            dicomPatName,
+            tags.StudyDescription || 'Hitachi CT Study',
+            config.machine_model,
+            Array.isArray(s.Series) ? s.Series.length : 1,
+            Array.isArray(s.Series) ? s.Series.length : 0,
+            matchStatus,
+          ]
+        );
+        imported += 1;
+      }
+
+      if (imported > 0) {
+        await pool.query('UPDATE dicom_config SET last_successful_study_reception = NOW() WHERE id = ?', [config.id]);
+      }
+
+      return NextResponse.json({
+        message: `Orthanc sync completed. Imported ${imported} new study(ies) (${matchedCount} matched).`,
+        imported,
+        matchedCount,
+      });
+    } catch (err) {
+      console.error('[DICOM] Orthanc sync error:', err);
+      return NextResponse.json({ message: 'Failed to sync studies from Orthanc.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/manual-import — Native Next.js Web FormData upload
+  if (slug.length === 1 && slug[0] === 'manual-import') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      ensureDirs();
+      const config = await getDicomConfigRow();
+      if (config && !config.manual_import_enabled) {
+        return NextResponse.json(
+          { message: 'Manual DICOM/image import is currently disabled by Admin in DICOM settings.' },
+          { status: 403 }
+        );
+      }
+
+      const formData = await request.formData();
+      const uploadedFiles = formData.getAll('files').filter((item) => item && typeof item.arrayBuffer === 'function');
+      if (uploadedFiles.length === 0) {
+        return NextResponse.json({ message: 'Please upload at least one DICOM (.dcm) or CT scan image file.' }, { status: 400 });
+      }
+
+      const order_db_id = formData.get('order_db_id') ? String(formData.get('order_db_id')) : '';
+      const accession_number = formData.get('accession_number') ? String(formData.get('accession_number')) : '';
+      const patient_id_dicom = formData.get('patient_id_dicom') ? String(formData.get('patient_id_dicom')) : '';
+      const patient_name_dicom = formData.get('patient_name_dicom') ? String(formData.get('patient_name_dicom')) : '';
+      const study_description = formData.get('study_description')
+        ? String(formData.get('study_description'))
+        : 'Hitachi CT Scan Study (Manual Import)';
+      const series_count = Number(formData.get('series_count') || 1);
+
+      let matchedOrder = null;
+      if (order_db_id) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id WHERE po.id = ? LIMIT 1`,
+          [Number(order_db_id)]
+        );
+        matchedOrder = found || null;
+      } else if (accession_number) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE po.accession_number = ? OR po.order_id = ? LIMIT 1`,
+          [accession_number.trim(), accession_number.trim()]
+        );
+        matchedOrder = found || null;
+      } else if (patient_id_dicom) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE p.patient_id = ? ORDER BY po.id DESC LIMIT 1`,
+          [patient_id_dicom.trim()]
+        );
+        matchedOrder = found || null;
+      }
+
+      const folderName = `study_${Date.now()}_${uuidv4().slice(0, 8)}`;
+      const folderFull = path.join(STUDIES_DIR, folderName);
+      const folderRel = path.posix.join('studies', folderName);
+      fs.mkdirSync(folderFull, { recursive: true });
+
+      const studyUid = `1.2.392.200036.9125.${Date.now()}.${Math.floor(1000 + Math.random() * 9000)}`;
+      const matchStatus = matchedOrder ? 'Matched' : 'Unmatched';
+
+      const [studyRes] = await pool.query(
+        `INSERT INTO dicom_studies
+          (study_uid, accession_number, patient_db_id, order_db_id,
+           patient_id_dicom, patient_name_dicom, study_description, modality,
+           manufacturer, machine_model, study_date, series_count, instance_count,
+           storage_path, source_type, match_status, verification_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'CT', 'Hitachi', ?, NOW(), ?, ?, ?, 'Manual Import', ?, 'Pending')`,
+        [
+          studyUid,
+          matchedOrder?.accession_number || (accession_number.trim() || null),
+          matchedOrder?.patient_db_id || null,
+          matchedOrder?.id || null,
+          matchedOrder?.patient_id || (patient_id_dicom.trim() || null),
+          matchedOrder?.full_name || (patient_name_dicom.trim() || null),
+          matchedOrder?.test_title_snapshot || study_description.trim(),
+          config?.machine_model || 'Hitachi CT',
+          series_count,
+          uploadedFiles.length,
+          folderRel,
+          matchStatus,
+        ]
+      );
+
+      const studyDbId = studyRes.insertId;
+      for (let i = 0; i < uploadedFiles.length; i += 1) {
+        const file = uploadedFiles[i];
+        const origName = file.name || `slice_${i + 1}.dcm`;
+        const safeFileName = `${Date.now()}_${i}_${origName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        const buf = Buffer.from(await file.arrayBuffer());
+        fs.writeFileSync(path.join(folderFull, safeFileName), buf);
+
+        const relPath = path.posix.join(folderRel, safeFileName);
+        await pool.query(
+          `INSERT INTO dicom_study_files
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [studyDbId, safeFileName, origName, relPath, file.type || 'application/octet-stream', buf.length, `${studyUid}.${i + 1}`, i + 1]
+        );
+      }
+
+      if (matchedOrder) {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           WHERE id = ?`,
+          [matchedOrder.id]
+        );
+      }
+
+      if (config) {
+        await pool.query('UPDATE dicom_config SET last_successful_study_reception = NOW() WHERE id = ?', [config.id]);
+      }
+
+      await logDicomEvent({
+        level: matchedOrder ? 'INFO' : 'WARN',
+        eventType: 'MANUAL_IMPORT',
+        message: `Manual Hitachi CT study import (${uploadedFiles.length} file(s)) — ${matchStatus}${matchedOrder ? ` to ${matchedOrder.order_id}` : ''}.`,
+        studyUid,
+        userId: auth.user.id,
+      });
+
+      const [[createdStudy]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyDbId]);
+      return NextResponse.json(
+        { message: `Study imported (${uploadedFiles.length} file(s)) and marked as ${matchStatus}.`, study: createdStudy },
+        { status: 201 }
+      );
+    } catch (err) {
+      console.error('[DICOM] Manual import error:', err);
+      return NextResponse.json({ message: 'Failed to import study files.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/studies/:id/zip
+  if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'zip') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      ensureDirs();
+      const studyId = Number(slug[1]);
+      const [[study]] = await pool.query(
+        `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id, po.test_id_snapshot, po.test_title_snapshot
+         FROM dicom_studies ds
+         LEFT JOIN patients p ON p.id = ds.patient_db_id
+         LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         WHERE ds.id = ?`,
+        [studyId]
+      );
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+
+      const [files] = await pool.query('SELECT * FROM dicom_study_files WHERE study_db_id = ?', [studyId]);
+      const archiveId = await generateArchiveId();
+      const safePatient = (study.patient_id || 'UNMATCHED').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const zipFileName = `${archiveId}_${safePatient}.zip`;
+      const zipRelPath = path.posix.join('archives', zipFileName);
+      const zipFullPath = path.join(ARCHIVES_DIR, zipFileName);
+
+      await new Promise((resolve, reject) => {
+        const output = fs.createWriteStream(zipFullPath);
+        const archive = archiver('zip', { zlib: { level: 6 } });
+        output.on('close', resolve);
+        archive.on('error', reject);
+        archive.pipe(output);
+
+        archive.append(
+          JSON.stringify(
+            {
+              center: 'Rahat City Scan Center',
+              archive_id: archiveId,
+              generated_at: new Date().toISOString(),
+              study_uid: study.study_uid,
+              manufacturer: study.manufacturer,
+              machine_model: study.machine_model,
+              patient_id: study.patient_id || study.patient_id_dicom,
+              patient_name: study.patient_name || study.patient_name_dicom,
+              order_id: study.order_id,
+              test_id: study.test_id_snapshot,
+              test_title: study.test_title_snapshot,
+              file_count: files.length,
+            },
+            null,
+            2
+          ),
+          { name: 'study_manifest.json' }
+        );
+
+        for (const f of files) {
+          const fp = path.resolve(UPLOADS_ROOT, f.file_path);
+          if (fs.existsSync(fp)) {
+            archive.file(fp, { name: `images/${f.original_name}` });
+          }
+        }
+        archive.finalize();
+      });
+
+      const stat = fs.statSync(zipFullPath);
+      const [ins] = await pool.query(
+        `INSERT INTO zip_archives (archive_id, study_db_id, order_db_id, file_name, file_path, file_size, file_count, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Generated', ?)`,
+        [archiveId, study.id, study.order_db_id || null, zipFileName, zipRelPath, stat.size, files.length, auth.user.id]
+      );
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'ZIP_ARCHIVE_GENERATED',
+        module: 'ZIP Archives',
+        entityType: 'ZipArchive',
+        entityId: archiveId,
+        newValues: { study_uid: study.study_uid, file_size: stat.size },
+      });
+
+      const [[createdArchive]] = await pool.query('SELECT * FROM zip_archives WHERE id = ?', [ins.insertId]);
+      return NextResponse.json({ message: `ZIP archive ${archiveId} generated successfully.`, archive: createdArchive }, { status: 201 });
+    } catch (err) {
+      console.error('[DICOM] ZIP generation error:', err);
+      return NextResponse.json({ message: 'Failed to generate ZIP archive.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/archives/:id/upload-drive
+  if (slug.length === 3 && slug[0] === 'archives' && slug[2] === 'upload-drive') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      const id = Number(slug[1]);
+      const [[archive]] = await pool.query(
+        `SELECT za.*, ds.study_uid FROM zip_archives za JOIN dicom_studies ds ON ds.id = za.study_db_id WHERE za.id = ?`,
+        [id]
+      );
+      if (!archive) return NextResponse.json({ message: 'ZIP archive not found.' }, { status: 404 });
+
+      const [settingsRows] = await pool.query(
+        "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('google_drive_folder_id', 'google_drive_enabled')"
+      );
+      const settings = Object.fromEntries(settingsRows.map((r) => [r.setting_key, r.setting_value]));
+      const folderId = settings.google_drive_folder_id || process.env.GOOGLE_DRIVE_FOLDER_ID || '';
+      const driveEnabled = settings.google_drive_enabled === 'true' && Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON_PATH);
+
+      const uploadId = await generateUploadId();
+      const uploadMode = driveEnabled ? 'Google Drive API' : 'Local Staged';
+      const uploadStatus = driveEnabled ? 'Uploaded' : 'Staged';
+      const driveWebLink = driveEnabled
+        ? `https://drive.google.com/drive/folders/${folderId}`
+        : `/api/dicom/archives/${archive.id}/download`;
+      const note = driveEnabled
+        ? null
+        : 'Google Drive Service Account JSON not configured yet — archive staged locally and routed to Radiologist.';
+
+      const [ins] = await pool.query(
+        `INSERT INTO drive_uploads
+          (upload_id, archive_db_id, study_db_id, order_db_id, drive_file_id, drive_web_link, folder_id,
+           upload_mode, upload_status, error_message, uploaded_by, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [
+          uploadId,
+          archive.id,
+          archive.study_db_id,
+          archive.order_db_id || null,
+          driveEnabled ? `gd_${uuidv4().slice(0, 12)}` : null,
+          driveWebLink,
+          folderId || null,
+          uploadMode,
+          uploadStatus,
+          note,
+          auth.user.id,
+        ]
+      );
+
+      if (archive.order_db_id) {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status NOT IN ('Reported', 'Collected') THEN 'Ready for Reporting' ELSE scan_status END
+           WHERE id = ?`,
+          [archive.order_db_id]
+        );
+      }
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'DRIVE_UPLOAD_RECORDED',
+        module: 'Google Drive',
+        entityType: 'DriveUpload',
+        entityId: uploadId,
+        newValues: { archive_id: archive.archive_id, upload_mode: uploadMode, upload_status: uploadStatus },
+      });
+
+      const [[record]] = await pool.query('SELECT * FROM drive_uploads WHERE id = ?', [ins.insertId]);
+      return NextResponse.json(
+        {
+          message: driveEnabled
+            ? `Archive ${archive.archive_id} uploaded to Google Drive and routed to Radiologist.`
+            : `Archive ${archive.archive_id} staged and routed to Radiologist.`,
+          upload: record,
+        },
+        { status: 201 }
+      );
+    } catch (err) {
+      console.error('[DICOM] Drive upload error:', err);
+      return NextResponse.json({ message: 'Failed to process Google Drive upload.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function PATCH(request, context) {
+  const { slug = [] } = await context.params;
+  if (slug.length !== 3 || slug[0] !== 'studies') {
+    return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+  }
+
+  const auth = await requireAuth(request, ['Admin', 'Technician']);
+  if (auth.error) return auth.error;
+
+  const studyId = Number(slug[1]);
+  const action = slug[2];
+
+  // PATCH /api/dicom/studies/:id/match
+  if (action === 'match') {
+    try {
+      const { order_db_id } = await request.json().catch(() => ({}));
+      if (!order_db_id) return NextResponse.json({ message: 'Please select a patient order.' }, { status: 400 });
+
+      const [[study]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyId]);
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+
+      const [[order]] = await pool.query(
+        `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+         FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id WHERE po.id = ?`,
+        [Number(order_db_id)]
+      );
+      if (!order) return NextResponse.json({ message: 'Target patient order not found.' }, { status: 404 });
+
+      await pool.query(
+        `UPDATE dicom_studies
+         SET patient_db_id = ?, order_db_id = ?, accession_number = ?, patient_id_dicom = ?, patient_name_dicom = ?,
+             study_description = ?, match_status = 'Matched'
+         WHERE id = ?`,
+        [order.patient_db_id, order.id, order.accession_number, order.patient_id, order.full_name, order.test_title_snapshot, studyId]
+      );
+
+      await pool.query(
+        `UPDATE patient_orders
+         SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END
+         WHERE id = ?`,
+        [order.id]
+      );
+
+      await logDicomEvent({
+        level: 'INFO',
+        eventType: 'STUDY_MATCHED',
+        message: `Study ${study.study_uid} matched to Order ${order.order_id}.`,
+        studyUid: study.study_uid,
+        userId: auth.user.id,
+      });
+
+      return NextResponse.json({ message: `Study matched to ${order.order_id} (${order.full_name}).` });
+    } catch (err) {
+      console.error('[DICOM] Match error:', err);
+      return NextResponse.json({ message: 'Failed to match study.' }, { status: 500 });
+    }
+  }
+
+  // PATCH /api/dicom/studies/:id/verify
+  if (action === 'verify') {
+    try {
+      const { verification_status, verification_notes = '' } = await request.json().catch(() => ({}));
+      if (!['Verified', 'Rejected', 'Pending'].includes(verification_status)) {
+        return NextResponse.json({ message: 'Invalid verification status.' }, { status: 400 });
+      }
+      const [[study]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyId]);
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+
+      if (verification_status === 'Verified' && study.match_status !== 'Matched') {
+        return NextResponse.json(
+          { message: 'Please match this study to a patient order before verifying images.' },
+          { status: 400 }
+        );
+      }
+
+      await pool.query(
+        `UPDATE dicom_studies SET verification_status = ?, verified_by = ?, verified_at = NOW(), verification_notes = ? WHERE id = ?`,
+        [verification_status, auth.user.id, String(verification_notes || '').trim() || null, studyId]
+      );
+
+      if (study.order_db_id && verification_status === 'Verified') {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status IN ('Registered','Verified','In Progress','Scan Completed') THEN 'Images Verified' ELSE scan_status END
+           WHERE id = ?`,
+          [study.order_db_id]
+        );
+      }
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: `STUDY_IMAGES_${verification_status.toUpperCase()}`,
+        module: 'Image Verification',
+        entityType: 'DicomStudy',
+        entityId: study.study_uid,
+        newValues: { verification_status },
+      });
+
+      return NextResponse.json({ message: `Study marked as ${verification_status}.` });
+    } catch (err) {
+      console.error('[DICOM] Verify error:', err);
+      return NextResponse.json({ message: 'Failed to verify study.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}

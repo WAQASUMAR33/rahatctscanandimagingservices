@@ -1,0 +1,1400 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControl,
+  Grid2 as Grid,
+  InputAdornment,
+  InputLabel,
+  MenuItem,
+  Select,
+  Snackbar,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TablePagination,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import SearchIcon from '@mui/icons-material/Search';
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import PrintIcon from '@mui/icons-material/Print';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import HourglassTopIcon from '@mui/icons-material/HourglassTop';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import PeopleIcon from '@mui/icons-material/People';
+import BiotechIcon from '@mui/icons-material/Biotech';
+import PendingActionsIcon from '@mui/icons-material/PendingActions';
+import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import api from '@/services/api';
+import PageHeader from '@/components/PageHeader';
+import StatCard from '@/components/StatCard';
+import StatusChip from '@/components/StatusChip';
+import SearchableSelect from '@/components/SearchableSelect';
+import SearchableMultiSelect from '@/components/SearchableMultiSelect';
+import OrderedTestsList from '@/components/OrderedTestsList';
+import PrintableReceipt from '@/components/PrintableReceipt';
+import { useDebounce } from '@/hooks/useDebounce';
+import { formatCurrency, formatDateTime } from '@/utils/format';
+
+export function ReceptionDashboardPage() {
+  const router = useRouter();
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    api.get('/dashboard/summary').then((res) => setData(res.data));
+  }, []);
+
+  return (
+    <Box>
+      <PageHeader
+        title="Receptionist Front-Desk Dashboard"
+        subtitle="Patient registration, active test fee selection, billing receipts, and report delivery"
+        actions={
+          <>
+            <Button variant="contained" startIcon={<PersonAddIcon />} onClick={() => router.push('/reception/register')}>
+              Register Patient
+            </Button>
+            <Button variant="outlined" onClick={() => router.push('/reception/ready-reports')}>
+              Ready Reports
+            </Button>
+          </>
+        }
+      />
+
+      {data && (
+        <>
+          <Grid container spacing={2} sx={{ mb: 3 }}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard title="Registered Patients" value={data.patients || 0} subtitle={`Today's orders: ${data.todayOrders || 0}`} icon={<PeopleIcon />} />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard title="Active Diagnostic Tests" value={data.activeTests || 0} subtitle="Available for registration" icon={<BiotechIcon />} color="secondary.main" />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard title="Pending Reports" value={data.pendingReports || 0} icon={<PendingActionsIcon />} color="warning.main" />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard title="Ready for Collection" value={data.readyReports || 0} subtitle={`Collected: ${data.collectedReports || 0}`} icon={<TaskAltIcon />} color="success.main" />
+            </Grid>
+          </Grid>
+
+          <Card>
+            <CardContent>
+              <Typography variant="h6" gutterBottom>Recent Patient Registrations</Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow><TableCell>Order / Receipt</TableCell><TableCell>Patient</TableCell><TableCell>Selected Test</TableCell><TableCell align="right">Net Fee</TableCell><TableCell>Status</TableCell><TableCell>Registered At</TableCell></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(data.recentOrders || []).map((o) => (
+                      <TableRow key={o.order_id} hover>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={700}>{o.order_id}</Typography>
+                          <Typography variant="caption" color="text.secondary">{o.receipt_number}</Typography>
+                        </TableCell>
+                        <TableCell>{o.full_name} ({o.patient_id})</TableCell>
+                        <TableCell>
+                      <OrderedTestsList
+                        orderedTests={o.ordered_tests}
+                        fallbackTitle={o.test_title_snapshot}
+                        showFees
+                      />
+                    </TableCell>
+                        <TableCell align="right">{formatCurrency(o.net_fee)}</TableCell>
+                        <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                        <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
+        </>
+      )}
+    </Box>
+  );
+}
+
+const INITIAL_REGISTRATION_FORM = {
+  full_name: '',
+  age: '',
+  gender: 'Male',
+  phone: '',
+  address: '',
+  referred_by: '',
+  referred_doctor_id: '',
+  clinical_history: '',
+  test_db_ids: [],
+  discount_amount: '0',
+  discount_reason: '',
+  amount_paid: '',
+  payment_method: 'Cash',
+  priority: 'Routine',
+  assigned_technician_id: '',
+  assigned_radiologist_id: '',
+};
+
+export function RegisterPatientPage() {
+  const [activeTests, setActiveTests] = useState([]);
+  const [referredDoctors, setReferredDoctors] = useState([]);
+  const [technicians, setTechnicians] = useState([]);
+  const [radiologists, setRadiologists] = useState([]);
+  const [centerInfo, setCenterInfo] = useState({});
+  const [branding, setBranding] = useState({});
+  const [form, setForm] = useState(INITIAL_REGISTRATION_FORM);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [createdOrder, setCreatedOrder] = useState(null);
+
+  useEffect(() => {
+    Promise.all([
+      api.get('/tests/active'),
+      api.get('/doctors/active'),
+      api.get('/users/staff-directory', { params: { role: 'Technician' } }),
+      api.get('/users/staff-directory', { params: { role: 'Radiologist' } }),
+      api.get('/dashboard/center-info'),
+      api.get('/branding'),
+    ]).then(([tRes, docRes, techRes, radRes, infoRes, brandRes]) => {
+      setActiveTests(tRes.data.tests || []);
+      setReferredDoctors(docRes.data.doctors || []);
+      setTechnicians(techRes.data.staff || []);
+      setRadiologists(radRes.data.staff || []);
+      setCenterInfo(infoRes.data.info || {});
+      setBranding(brandRes.data.branding || {});
+    });
+  }, []);
+
+  const selectedTests = form.test_db_ids
+    .map((tid) => activeTests.find((t) => String(t.id) === String(tid)))
+    .filter(Boolean);
+  const standardFee = Number(selectedTests.reduce((sum, t) => sum + Number(t.fee || 0), 0).toFixed(2));
+  const discountNum = Number(form.discount_amount || 0);
+  const safeDiscount = Number.isNaN(discountNum) || discountNum < 0 ? 0 : discountNum;
+  const netFee = Math.max(0, Number((standardFee - safeDiscount).toFixed(2)));
+  const paidPreview = form.amount_paid === '' ? netFee : Math.max(0, Number(form.amount_paid || 0));
+  const balanceDue = Math.max(0, Number((netFee - paidPreview).toFixed(2)));
+
+  const handleReset = () => {
+    setForm(INITIAL_REGISTRATION_FORM);
+    setError('');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (selectedTests.length === 0) {
+      setError('Please select at least one active diagnostic test.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.post('/patients/register', {
+        ...form,
+        age: Number(form.age),
+        test_db_ids: selectedTests.map((t) => Number(t.id)),
+        discount_amount: safeDiscount,
+        amount_paid: form.amount_paid === '' ? netFee : Number(form.amount_paid),
+        assigned_technician_id: form.assigned_technician_id || null,
+        assigned_radiologist_id: form.assigned_radiologist_id || null,
+        referred_doctor_id:
+          form.referred_doctor_id && form.referred_doctor_id !== 'OTHER' ? Number(form.referred_doctor_id) : null,
+      });
+      setCreatedOrder(res.data.order);
+      setForm(INITIAL_REGISTRATION_FORM);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Registration failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Box>
+      <PageHeader
+        title="Register Patient"
+        subtitle="Create a new patient registration, select an active diagnostic test, and generate an official receipt"
+        actions={
+          <Button variant="outlined" startIcon={<RestartAltIcon />} onClick={handleReset} disabled={submitting}>
+            Clear Form
+          </Button>
+        }
+      />
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2.5 }} onClose={() => setError('')}>
+          {error}
+        </Alert>
+      )}
+
+      <Box component="form" onSubmit={handleSubmit}>
+        <Grid container spacing={2.5} alignItems="flex-start">
+          {/* LEFT COLUMN: Structured Form Sections */}
+          <Grid size={{ xs: 12, lg: 8 }}>
+            <Stack spacing={2.5}>
+              {/* Section 1: Patient Information */}
+              <Card>
+                <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+                  <Stack direction="row" spacing={1.2} alignItems="center" sx={{ mb: 2 }}>
+                    <PersonOutlineIcon color="primary" />
+                    <Box>
+                      <Typography variant="subtitle1" color="primary.dark">
+                        1. Patient Information
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Core patient demographics and referring physician details
+                      </Typography>
+                    </Box>
+                  </Stack>
+                  <Divider sx={{ mb: 2.5 }} />
+
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <TextField
+                        fullWidth
+                        required
+                        size="small"
+                        label="Patient Full Name"
+                        placeholder="e.g., Muhammad Imran"
+                        value={form.full_name}
+                        onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <TextField
+                        fullWidth
+                        required
+                        size="small"
+                        type="number"
+                        label="Age (Years)"
+                        inputProps={{ min: 0, max: 130 }}
+                        value={form.age}
+                        onChange={(e) => setForm({ ...form, age: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 6, sm: 3 }}>
+                      <SearchableSelect
+                        required
+                        label="Gender"
+                        value={form.gender}
+                        onChange={(val) => setForm({ ...form, gender: val })}
+                        options={[
+                          { value: 'Male', label: 'Male' },
+                          { value: 'Female', label: 'Female' },
+                          { value: 'Other', label: 'Other' },
+                        ]}
+                      />
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <TextField
+                        fullWidth
+                        required
+                        size="small"
+                        label="Contact Phone"
+                        placeholder="+92-3XX-XXXXXXX"
+                        value={form.phone}
+                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <SearchableSelect
+                        clearable
+                        label="Referred By Doctor"
+                        placeholder="Search referred doctor..."
+                        value={form.referred_doctor_id}
+                        onChange={(val) => {
+                          if (!val) {
+                            setForm({ ...form, referred_doctor_id: '', referred_by: '' });
+                          } else if (val === 'OTHER') {
+                            setForm({ ...form, referred_doctor_id: 'OTHER', referred_by: '' });
+                          } else {
+                            const found = referredDoctors.find((d) => String(d.id) === String(val));
+                            setForm({
+                              ...form,
+                              referred_doctor_id: val,
+                              referred_by: found ? found.full_name : '',
+                            });
+                          }
+                        }}
+                        options={[
+                          { value: '', label: 'Self / Walk-in' },
+                          ...referredDoctors.map((d) => ({
+                            value: d.id,
+                            label: d.full_name,
+                            sublabel: [d.specialization, d.clinic_or_hospital].filter(Boolean).join(' · '),
+                          })),
+                          { value: 'OTHER', label: 'Other Doctor (Enter Manually)' },
+                        ]}
+                      />
+                    </Grid>
+                    {form.referred_doctor_id === 'OTHER' && (
+                      <Grid size={{ xs: 12 }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Other Referring Doctor / Hospital Name"
+                          placeholder="Enter doctor or clinic name"
+                          value={form.referred_by}
+                          onChange={(e) => setForm({ ...form, referred_by: e.target.value })}
+                        />
+                      </Grid>
+                    )}
+
+                    <Grid size={{ xs: 12 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Address (Optional)"
+                        placeholder="Street, area, or city"
+                        value={form.address}
+                        onChange={(e) => setForm({ ...form, address: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        multiline
+                        rows={2}
+                        label="Clinical History / Indication"
+                        placeholder="Brief symptoms, clinical notes, or scan indication for the radiologist"
+                        value={form.clinical_history}
+                        onChange={(e) => setForm({ ...form, clinical_history: e.target.value })}
+                      />
+                    </Grid>
+                  </Grid>
+                </CardContent>
+              </Card>
+
+              {/* Section 2: Diagnostic Test & Staff Assignment */}
+              <Card>
+                <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+                  <Stack direction="row" spacing={1.2} alignItems="center" sx={{ mb: 2 }}>
+                    <BiotechIcon color="secondary" />
+                    <Box>
+                      <Typography variant="subtitle1" color="primary.dark">
+                        2. Diagnostic Test &amp; Workflow Assignment
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Select an active diagnostic test and assign clinical staff
+                      </Typography>
+                    </Box>
+                  </Stack>
+                  <Divider sx={{ mb: 2.5 }} />
+
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 12, sm: 8 }}>
+                      <SearchableMultiSelect
+                        label="Select Active Diagnostic Tests *"
+                        placeholder="Type test ID or name to select one or more tests..."
+                        values={form.test_db_ids}
+                        onChange={(vals) => setForm({ ...form, test_db_ids: vals, amount_paid: '' })}
+                        options={activeTests.map((t) => ({
+                          value: t.id,
+                          label: `${t.test_id} — ${t.title}`,
+                          sublabel: t.description || '',
+                          badge: formatCurrency(t.fee),
+                        }))}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <SearchableSelect
+                        label="Scan Priority"
+                        value={form.priority}
+                        onChange={(val) => setForm({ ...form, priority: val })}
+                        options={[
+                          { value: 'Routine', label: 'Routine' },
+                          { value: 'Urgent', label: 'Urgent' },
+                          { value: 'STAT', label: 'STAT (Emergency)' },
+                        ]}
+                      />
+                    </Grid>
+
+                    {selectedTests.length > 0 && (
+                      <Grid size={{ xs: 12 }}>
+                        <Box
+                          sx={{
+                            borderRadius: 2,
+                            bgcolor: '#f8fafc',
+                            border: '1px solid #cbd5e1',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell>#</TableCell>
+                                <TableCell>Test ID</TableCell>
+                                <TableCell>Selected Diagnostic Test</TableCell>
+                                <TableCell align="right">Fee</TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {selectedTests.map((t, idx) => (
+                                <TableRow key={t.id}>
+                                  <TableCell>{idx + 1}</TableCell>
+                                  <TableCell>{t.test_id}</TableCell>
+                                  <TableCell>
+                                    <Typography variant="body2" fontWeight={600}>
+                                      {t.title}
+                                    </Typography>
+                                  </TableCell>
+                                  <TableCell align="right">
+                                    <strong>{formatCurrency(t.fee)}</strong>
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                              <TableRow sx={{ bgcolor: '#f0f9ff' }}>
+                                <TableCell colSpan={3}>
+                                  <strong>Total ({selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'})</strong>
+                                </TableCell>
+                                <TableCell align="right">
+                                  <strong>{formatCurrency(standardFee)}</strong>
+                                </TableCell>
+                              </TableRow>
+                            </TableBody>
+                          </Table>
+                        </Box>
+                      </Grid>
+                    )}
+
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <SearchableSelect
+                        clearable
+                        label="Assign CT Technician (Optional)"
+                        placeholder="Search technician..."
+                        value={form.assigned_technician_id}
+                        onChange={(val) => setForm({ ...form, assigned_technician_id: val })}
+                        options={[
+                          { value: '', label: 'Unassigned (Open Queue)' },
+                          ...technicians.map((u) => ({
+                            value: u.id,
+                            label: `${u.full_name} (${u.user_id})`,
+                          })),
+                        ]}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <SearchableSelect
+                        clearable
+                        label="Assign Radiologist (Optional)"
+                        placeholder="Search radiologist..."
+                        value={form.assigned_radiologist_id}
+                        onChange={(val) => setForm({ ...form, assigned_radiologist_id: val })}
+                        options={[
+                          { value: '', label: 'Unassigned (Reporting Pool)' },
+                          ...radiologists.map((u) => ({
+                            value: u.id,
+                            label: `${u.full_name} (${u.user_id})`,
+                          })),
+                        ]}
+                      />
+                    </Grid>
+                  </Grid>
+                </CardContent>
+              </Card>
+
+              {/* Section 3: Billing & Authorized Discount */}
+              <Card>
+                <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+                  <Stack direction="row" spacing={1.2} alignItems="center" sx={{ mb: 2 }}>
+                    <PaymentsOutlinedIcon color="success" />
+                    <Box>
+                      <Typography variant="subtitle1" color="primary.dark">
+                        3. Payment &amp; Authorized Discount
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Record payment method, authorized discount, and amount received
+                      </Typography>
+                    </Box>
+                  </Stack>
+                  <Divider sx={{ mb: 2.5 }} />
+
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <SearchableSelect
+                        label="Payment Method"
+                        value={form.payment_method}
+                        onChange={(val) => setForm({ ...form, payment_method: val })}
+                        options={[
+                          { value: 'Cash', label: 'Cash' },
+                          { value: 'Card', label: 'Card' },
+                          { value: 'Bank Transfer', label: 'Bank Transfer' },
+                          { value: 'Online', label: 'Online' },
+                        ]}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="number"
+                        label="Authorized Discount (PKR)"
+                        inputProps={{ min: 0, max: standardFee, step: '0.01' }}
+                        value={form.discount_amount}
+                        onChange={(e) => setForm({ ...form, discount_amount: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="number"
+                        label="Amount Paid (PKR)"
+                        placeholder={String(netFee)}
+                        inputProps={{ min: 0, max: netFee, step: '0.01' }}
+                        value={form.amount_paid}
+                        onChange={(e) => setForm({ ...form, amount_paid: e.target.value })}
+                        helperText="Leave blank for full payment"
+                      />
+                    </Grid>
+
+                    <Grid size={{ xs: 12 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        required={safeDiscount > 0}
+                        label={safeDiscount > 0 ? 'Discount Authorization Reason (Required)' : 'Discount Authorization Reason (If Applicable)'}
+                        placeholder="e.g., Senior citizen / Doctor referral / Staff family discount"
+                        value={form.discount_reason}
+                        onChange={(e) => setForm({ ...form, discount_reason: e.target.value })}
+                      />
+                    </Grid>
+                  </Grid>
+                </CardContent>
+              </Card>
+            </Stack>
+          </Grid>
+
+          {/* RIGHT COLUMN: Sticky Live Registration & Billing Summary */}
+          <Grid size={{ xs: 12, lg: 4 }}>
+            <Card sx={{ position: { lg: 'sticky' }, top: { lg: 84 } }}>
+              <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+                <Typography variant="h6" color="primary.dark" gutterBottom>
+                  Registration Summary
+                </Typography>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                  Review patient &amp; fee breakdown before generating the receipt
+                </Typography>
+                <Divider sx={{ mb: 2 }} />
+
+                <Stack spacing={1.4} sx={{ mb: 2.5 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                    <Typography variant="body2" color="text.secondary">Patient</Typography>
+                    <Typography variant="body2" fontWeight={600} align="right">
+                      {form.full_name.trim() || 'Not entered'}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                    <Typography variant="body2" color="text.secondary">Age / Gender</Typography>
+                    <Typography variant="body2" align="right">
+                      {form.age ? `${form.age}y` : '—'} / {form.gender}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                    <Typography variant="body2" color="text.secondary">Priority</Typography>
+                    <StatusChip status={form.priority} />
+                  </Box>
+                  <Box>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 0.6 }}>
+                      Diagnostic Tests ({selectedTests.length})
+                    </Typography>
+                    {selectedTests.length === 0 ? (
+                      <Typography variant="body2" color="text.secondary">
+                        None selected
+                      </Typography>
+                    ) : (
+                      <Stack spacing={0.5}>
+                        {selectedTests.map((t) => (
+                          <Box key={t.id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                            <Typography variant="caption" fontWeight={600}>
+                              {t.title}
+                            </Typography>
+                            <Typography variant="caption" fontWeight={700} color="primary.main">
+                              {formatCurrency(t.fee)}
+                            </Typography>
+                          </Box>
+                        ))}
+                      </Stack>
+                    )}
+                  </Box>
+                </Stack>
+
+                <Divider sx={{ mb: 2 }} />
+
+                <Stack spacing={1.2} sx={{ mb: 2.5 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <Typography variant="body2" color="text.secondary">Standard Fee</Typography>
+                    <Typography variant="body2" fontWeight={600}>{formatCurrency(standardFee)}</Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <Typography variant="body2" color="text.secondary">Authorized Discount</Typography>
+                    <Typography variant="body2" color="warning.main" fontWeight={600}>
+                      - {formatCurrency(safeDiscount)}
+                    </Typography>
+                  </Box>
+                  <Divider />
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Typography variant="subtitle1" fontWeight={700}>Net Payable</Typography>
+                    <Typography variant="h6" color="primary.main" fontWeight={700}>
+                      {formatCurrency(netFee)}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <Typography variant="body2" color="text.secondary">Amount Paid ({form.payment_method})</Typography>
+                    <Typography variant="body2" color="success.main" fontWeight={600}>
+                      {formatCurrency(paidPreview)}
+                    </Typography>
+                  </Box>
+                  {balanceDue > 0 && (
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <Typography variant="body2" color="error.main">Balance Due</Typography>
+                      <Typography variant="body2" color="error.main" fontWeight={700}>
+                        {formatCurrency(balanceDue)}
+                      </Typography>
+                    </Box>
+                  )}
+                </Stack>
+
+                <Button
+                  fullWidth
+                  type="submit"
+                  variant="contained"
+                  size="large"
+                  startIcon={<PersonAddIcon />}
+                  disabled={submitting}
+                  sx={{ py: 1.3 }}
+                >
+                  {submitting ? 'Registering Patient...' : 'Register & Generate Receipt'}
+                </Button>
+              </CardContent>
+            </Card>
+          </Grid>
+        </Grid>
+      </Box>
+
+      <Dialog open={Boolean(createdOrder)} onClose={() => setCreatedOrder(null)} maxWidth="sm" fullWidth>
+        <DialogTitle className="no-print">Patient Registration Receipt</DialogTitle>
+        <DialogContent dividers>
+          {createdOrder && <PrintableReceipt branding={branding} order={createdOrder} />}
+        </DialogContent>
+        <DialogActions className="no-print">
+          <Button startIcon={<PrintIcon />} onClick={() => window.print()}>Print Receipt</Button>
+          <Button variant="contained" onClick={() => setCreatedOrder(null)}>Done</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+export function PatientListPage() {
+  const [patients, setPatients] = useState([]);
+  const [stats, setStats] = useState({ totalPatients: 0, waitingCount: 0, preparedCount: 0, receivedCount: 0 });
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(15);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [selectedPatient, setSelectedPatient] = useState(null);
+  const debouncedSearch = useDebounce(search, 250);
+
+  const load = useCallback(async () => {
+    const res = await api.get('/patients', {
+      params: {
+        page: page + 1,
+        limit: rowsPerPage,
+        search: debouncedSearch.trim() || undefined,
+        status: statusFilter,
+      },
+    });
+    setPatients(res.data.patients || []);
+    setStats(res.data.stats || { totalPatients: 0, waitingCount: 0, preparedCount: 0, receivedCount: 0 });
+    setTotal(res.data.pagination?.total || 0);
+  }, [page, rowsPerPage, debouncedSearch, statusFilter]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <Box>
+      <PageHeader
+        title="Patient List & Report Status"
+        subtitle="Track patient registrations, referred doctors, radiologists, and report status (Waiting, Report Prepared, Received) with dates"
+      />
+
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <StatCard title="Total Patients" value={stats.totalPatients || 0} icon={<PeopleIcon />} />
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <StatCard
+            title="Waiting"
+            value={stats.waitingCount || 0}
+            subtitle="Scan / reporting pending"
+            icon={<HourglassTopIcon />}
+            color="warning.main"
+          />
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <StatCard
+            title="Report Prepared"
+            value={stats.preparedCount || 0}
+            subtitle="Ready for handover"
+            icon={<TaskAltIcon />}
+            color="info.main"
+          />
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}>
+          <StatCard
+            title="Received"
+            value={stats.receivedCount || 0}
+            subtitle="Collected by patient"
+            icon={<CheckCircleIcon />}
+            color="success.main"
+          />
+        </Grid>
+      </Grid>
+
+      <Card>
+        <CardContent>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.5}
+            sx={{ mb: 2.5 }}
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+          >
+            <TextField
+              size="small"
+              fullWidth
+              placeholder="Search by Patient ID, Name, Phone, Referred By, Radiologist, or Test..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
+              sx={{ flex: 1 }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon fontSize="small" />
+                  </InputAdornment>
+                ),
+              }}
+            />
+
+            <SearchableSelect
+              label="Filter Status"
+              value={statusFilter}
+              onChange={(val) => {
+                setStatusFilter(val);
+                setPage(0);
+              }}
+              options={[
+                { value: 'All', label: 'All Statuses' },
+                { value: 'Waiting', label: 'Waiting' },
+                { value: 'Report Prepared', label: 'Report Prepared' },
+                { value: 'Received', label: 'Received' },
+              ]}
+              sx={{ width: { xs: '100%', sm: 210 } }}
+            />
+          </Stack>
+
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Patient ID &amp; Name</TableCell>
+                  <TableCell>Test &amp; Order</TableCell>
+                  <TableCell>Referred By</TableCell>
+                  <TableCell>Radiologist</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Dates (Waiting / Prepared / Received)</TableCell>
+                  <TableCell align="right">Details</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {patients.map((p) => (
+                  <TableRow key={p.id} hover>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={700} color="primary.main">
+                        {p.patient_id}
+                      </Typography>
+                      <Typography variant="body2" fontWeight={600}>
+                        {p.full_name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        {p.age}y / {p.gender} · {p.phone}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <OrderedTestsList
+                        orderedTests={p.ordered_tests}
+                        fallbackTitle={p.test_title_snapshot || '—'}
+                        compact
+                      />
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        {p.order_id || 'No order'}
+                        {p.total_orders > 1 ? ` (+${p.total_orders - 1} more)` : ''}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2">{p.referred_by || 'Self / Walk-in'}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={p.radiologist_name ? 600 : 400}>
+                        {p.radiologist_name || 'Unassigned'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <StatusChip status={p.patient_report_status || 'Waiting'} />
+                      {p.scan_status && (
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
+                          Stage: {p.scan_status}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="caption" display="block">
+                        <strong>Waiting:</strong> {formatDateTime(p.waiting_since || p.created_at)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        display="block"
+                        color={p.report_prepared_at ? 'info.main' : 'text.secondary'}
+                      >
+                        <strong>Prepared:</strong> {formatDateTime(p.report_prepared_at)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        display="block"
+                        color={p.report_received_at ? 'success.main' : 'text.secondary'}
+                      >
+                        <strong>Received:</strong> {formatDateTime(p.report_received_at)}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<VisibilityIcon />}
+                        onClick={() => setSelectedPatient(p)}
+                      >
+                        Details
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {patients.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                      No patients matched your search or status filter.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <TablePagination
+            component="div"
+            count={total}
+            page={page}
+            onPageChange={(_, p) => setPage(p)}
+            rowsPerPage={rowsPerPage}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(parseInt(e.target.value, 10));
+              setPage(0);
+            }}
+            rowsPerPageOptions={[10, 15, 25, 50]}
+          />
+        </CardContent>
+      </Card>
+
+      {/* Patient Full Details & Status Timeline Dialog */}
+      <Dialog open={Boolean(selectedPatient)} onClose={() => setSelectedPatient(null)} maxWidth="md" fullWidth>
+        <DialogTitle>
+          Patient Details — {selectedPatient?.full_name} ({selectedPatient?.patient_id})
+        </DialogTitle>
+        <DialogContent dividers>
+          {selectedPatient && (
+            <Stack spacing={2.5}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary">Patient ID</Typography>
+                  <Typography variant="body1" fontWeight={700} color="primary.main">
+                    {selectedPatient.patient_id}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary">Patient Name &amp; Demographics</Typography>
+                  <Typography variant="body2" fontWeight={600}>
+                    {selectedPatient.full_name} ({selectedPatient.age}y / {selectedPatient.gender})
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">{selectedPatient.phone}</Typography>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary" display="block">Current Report Status</Typography>
+                  <Box sx={{ mt: 0.4 }}>
+                    <StatusChip status={selectedPatient.patient_report_status || 'Waiting'} />
+                  </Box>
+                </Grid>
+
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary">Referred By</Typography>
+                  <Typography variant="body2" fontWeight={600}>
+                    {selectedPatient.referred_by || 'Self / Walk-in'}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary">Assigned / Reporting Radiologist</Typography>
+                  <Typography variant="body2" fontWeight={600}>
+                    {selectedPatient.radiologist_name || 'Unassigned'}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Typography variant="caption" color="text.secondary">CT Technician</Typography>
+                  <Typography variant="body2">
+                    {selectedPatient.technician_name || 'Unassigned'}
+                  </Typography>
+                </Grid>
+
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <Typography variant="caption" color="text.secondary">Diagnostic Tests &amp; Order</Typography>
+                  <Box sx={{ mt: 0.25 }}>
+                    <OrderedTestsList
+                      orderedTests={selectedPatient.ordered_tests}
+                      fallbackTitle={selectedPatient.test_title_snapshot || '—'}
+                      fallbackIds={selectedPatient.test_id_snapshot}
+                      showFees
+                    />
+                  </Box>
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.4 }}>
+                    Order: {selectedPatient.order_id || '—'} · Receipt: {selectedPatient.receipt_number || '—'}
+                    {selectedPatient.report_id ? ` · Report: ${selectedPatient.report_id}` : ''}
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <Typography variant="caption" color="text.secondary">Billing Summary</Typography>
+                  <Typography variant="body2" fontWeight={600}>
+                    Net: {formatCurrency(selectedPatient.net_fee)} · Paid: {formatCurrency(selectedPatient.amount_paid)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Payment: {selectedPatient.payment_status || '—'} ({selectedPatient.payment_method || 'Cash'})
+                  </Typography>
+                </Grid>
+
+                {selectedPatient.address && (
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <Typography variant="caption" color="text.secondary">Address</Typography>
+                    <Typography variant="body2">{selectedPatient.address}</Typography>
+                  </Grid>
+                )}
+                {selectedPatient.clinical_history && (
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <Typography variant="caption" color="text.secondary">Clinical History / Indication</Typography>
+                    <Typography variant="body2">{selectedPatient.clinical_history}</Typography>
+                  </Grid>
+                )}
+              </Grid>
+
+              <Divider />
+
+              <Box>
+                <Typography variant="subtitle2" color="primary.dark" gutterBottom>
+                  Report Status &amp; Dates Timeline
+                </Typography>
+                <Grid container spacing={2}>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <Card variant="outlined" sx={{ bgcolor: '#fffbeb', borderColor: '#fde68a' }}>
+                      <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="caption" fontWeight={700} color="warning.main" display="block">
+                          1. WAITING (REGISTERED)
+                        </Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{ mt: 0.4 }}>
+                          {formatDateTime(selectedPatient.waiting_since || selectedPatient.created_at)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          By: {selectedPatient.registered_by_name || 'Reception'}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <Card
+                      variant="outlined"
+                      sx={{
+                        bgcolor: selectedPatient.report_prepared_at ? '#f0f9ff' : '#f8fafc',
+                        borderColor: selectedPatient.report_prepared_at ? '#bae6fd' : '#e2e8f0',
+                      }}
+                    >
+                      <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="caption" fontWeight={700} color="info.main" display="block">
+                          2. REPORT PREPARED
+                        </Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{ mt: 0.4 }}>
+                          {selectedPatient.report_prepared_at
+                            ? formatDateTime(selectedPatient.report_prepared_at)
+                            : 'Pending'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Radiologist: {selectedPatient.radiologist_name || 'Unassigned'}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <Card
+                      variant="outlined"
+                      sx={{
+                        bgcolor: selectedPatient.report_received_at ? '#f0fdf4' : '#f8fafc',
+                        borderColor: selectedPatient.report_received_at ? '#bbf7d0' : '#e2e8f0',
+                      }}
+                    >
+                      <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="caption" fontWeight={700} color="success.main" display="block">
+                          3. RECEIVED / COLLECTED
+                        </Typography>
+                        <Typography variant="body2" fontWeight={600} sx={{ mt: 0.4 }}>
+                          {selectedPatient.report_received_at
+                            ? formatDateTime(selectedPatient.report_received_at)
+                            : 'Not Collected Yet'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {selectedPatient.report_collected_by_name
+                            ? `Received by: ${selectedPatient.report_collected_by_name}`
+                            : 'Awaiting collection'}
+                        </Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                </Grid>
+              </Box>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button variant="contained" onClick={() => setSelectedPatient(null)}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+export function ActiveTestCatalogPage() {
+  const [tests, setTests] = useState([]);
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 250);
+  useEffect(() => { api.get('/tests/active', { params: { search: debouncedSearch.trim() || undefined } }).then((res) => setTests(res.data.tests || [])); }, [debouncedSearch]);
+
+  return (
+    <Box>
+      <PageHeader title="Active Diagnostic Tests (Read-Only)" subtitle="Receptionist can view and select active tests; only Admin may create, modify, or reprice tests" />
+      <Card>
+        <CardContent>
+          <TextField size="small" placeholder="Search active tests by ID or title..." value={search} onChange={(e) => setSearch(e.target.value)} sx={{ mb: 2, width: { xs: '100%', sm: 340 } }} />
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Test ID</TableCell><TableCell>Test Title</TableCell><TableCell align="right">Standard Fee</TableCell><TableCell>Description</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+              <TableBody>
+                {tests.map((t) => (
+                  <TableRow key={t.id} hover>
+                    <TableCell><strong>{t.test_id}</strong></TableCell>
+                    <TableCell>{t.title}</TableCell>
+                    <TableCell align="right"><strong>{formatCurrency(t.fee)}</strong></TableCell>
+                    <TableCell>{t.description || '—'}</TableCell>
+                    <TableCell><StatusChip status={t.status} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
+    </Box>
+  );
+}
+
+export function ReceiptsPage() {
+  const [orders, setOrders] = useState([]);
+  const [branding, setBranding] = useState({});
+  const [selectedReceipt, setSelectedReceipt] = useState(null);
+  useEffect(() => {
+    Promise.all([api.get('/patients/orders'), api.get('/branding')]).then(([oRes, bRes]) => {
+      setOrders(oRes.data.orders || []);
+      setBranding(bRes.data.branding || {});
+    });
+  }, []);
+
+  const openReceipt = async (orderId) => {
+    const [rRes, bRes] = await Promise.all([api.get(`/patients/orders/${orderId}/receipt`), api.get('/branding')]);
+    setBranding(bRes.data.branding || {});
+    setSelectedReceipt(rRes.data.receipt);
+  };
+
+  return (
+    <Box>
+      <PageHeader title="Patient Receipts" subtitle="Preserved billing records and printable payment receipts" />
+      <Card>
+        <CardContent>
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Receipt #</TableCell><TableCell>Patient</TableCell><TableCell>Diagnostic Test</TableCell><TableCell align="right">Original Fee</TableCell><TableCell align="right">Discount</TableCell><TableCell align="right">Net Paid</TableCell><TableCell>Status</TableCell><TableCell align="right">Receipt</TableCell></TableRow></TableHead>
+              <TableBody>
+                {orders.map((o) => (
+                  <TableRow key={o.id} hover>
+                    <TableCell><strong>{o.receipt_number}</strong></TableCell>
+                    <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
+                    <TableCell>
+                      <OrderedTestsList
+                        orderedTests={o.ordered_tests}
+                        fallbackTitle={o.test_title_snapshot}
+                        showFees
+                      />
+                    </TableCell>
+                    <TableCell align="right">{formatCurrency(o.test_fee_snapshot)}</TableCell>
+                    <TableCell align="right">{formatCurrency(o.discount_amount)}</TableCell>
+                    <TableCell align="right">{formatCurrency(o.amount_paid)}</TableCell>
+                    <TableCell><StatusChip status={o.payment_status} /></TableCell>
+                    <TableCell align="right"><Button size="small" startIcon={<ReceiptLongIcon />} onClick={() => openReceipt(o.id)}>View / Print</Button></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
+
+      <Dialog open={Boolean(selectedReceipt)} onClose={() => setSelectedReceipt(null)} maxWidth="sm" fullWidth>
+        <DialogTitle className="no-print">Payment Receipt — {selectedReceipt?.receipt_number}</DialogTitle>
+        <DialogContent dividers>
+          {selectedReceipt && <PrintableReceipt branding={branding} order={selectedReceipt} />}
+        </DialogContent>
+        <DialogActions className="no-print">
+          <Button startIcon={<PrintIcon />} onClick={() => window.print()}>Print Receipt</Button>
+          <Button variant="contained" onClick={() => setSelectedReceipt(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+export function ReceptionReportsPage({ mode = 'ready' }) {
+  const [orders, setOrders] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [branding, setBranding] = useState({});
+  const [viewReport, setViewReport] = useState(null);
+  const [collectTarget, setCollectTarget] = useState(null);
+  const [collectorName, setCollectorName] = useState('');
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const load = useCallback(async () => {
+    const brandPromise = api.get('/branding').then((bRes) => setBranding(bRes.data.branding || {}));
+    if (mode === 'pending') {
+      const [res] = await Promise.all([api.get('/patients/orders', { params: { reportStatus: 'Pending' } }), brandPromise]);
+      setOrders(res.data.orders || []);
+    } else {
+      const [res] = await Promise.all([api.get('/reports'), brandPromise]);
+      setReports(res.data.reports || []);
+    }
+  }, [mode]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handlePrint = async (report) => {
+    try {
+      await api.post(`/reports/${report.id}/print`);
+      window.print();
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Unable to log print.', severity: 'error' });
+    }
+  };
+
+  const handleCollect = async () => {
+    if (!collectTarget || !collectorName.trim()) return;
+    try {
+      const res = await api.patch(`/patients/orders/${collectTarget.order_db_id}/collect-report`, { collected_by_name: collectorName.trim() });
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      setCollectTarget(null);
+      setCollectorName('');
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Collection failed.', severity: 'error' });
+    }
+  };
+
+  const titles = {
+    pending: ['Pending Reports', 'Registered scans awaiting completion or radiologist finalization'],
+    ready: ['Ready Reports', 'Finalized radiology reports ready for printing and patient collection'],
+    print: ['Report Printing', 'Print finalized radiology reports for patient delivery'],
+    collection: ['Report Collection & Handover', 'Record patient handover of finalized reports'],
+    admin: ['All Radiology Reports', 'System-wide overview of draft and finalized medical reports'],
+  };
+  const [title, subtitle] = titles[mode] || titles.ready;
+
+  return (
+    <Box>
+      <PageHeader title={title} subtitle={subtitle} />
+      <Card>
+        <CardContent>
+          {mode === 'pending' ? (
+            <TableContainer>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Order ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Status</TableCell><TableCell>Registered</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {orders.map((o) => (
+                    <TableRow key={o.id}>
+                      <TableCell>{o.order_id}</TableCell>
+                      <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
+                      <TableCell>
+                        <OrderedTestsList
+                          orderedTests={o.ordered_tests}
+                          fallbackTitle={o.test_title_snapshot}
+                          fallbackIds={o.test_id_snapshot}
+                        />
+                      </TableCell>
+                      <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                      <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                    </TableRow>
+                  ))}
+                  {orders.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}>No pending reports.</TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Report ID</TableCell><TableCell>Patient &amp; Order</TableCell><TableCell>Test</TableCell><TableCell>Radiologist</TableCell><TableCell>Status</TableCell><TableCell>Prints / Collected</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {reports.map((r) => (
+                    <TableRow key={r.id} hover>
+                      <TableCell><strong>{r.report_id}</strong></TableCell>
+                      <TableCell>{r.patient_name} ({r.patient_id})<Typography variant="caption" display="block" color="text.secondary">{r.order_id}</Typography></TableCell>
+                      <TableCell>
+                        <OrderedTestsList
+                          orderedTests={r.ordered_tests}
+                          fallbackTitle={r.test_title_snapshot}
+                          fallbackIds={r.test_id_snapshot}
+                        />
+                      </TableCell>
+                      <TableCell>{r.radiologist_name || '—'}</TableCell>
+                      <TableCell><StatusChip status={r.scan_status === 'Collected' ? 'Collected' : r.status} /></TableCell>
+                      <TableCell>
+                        <Typography variant="caption" display="block">Prints: {r.printed_count || 0}</Typography>
+                        {r.report_collected_by_name && <Typography variant="caption" color="success.main">Collected by {r.report_collected_by_name}</Typography>}
+                      </TableCell>
+                      <TableCell align="right">
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={() => setViewReport(r)}>View / Print</Button>
+                          {r.status === 'Finalized' && r.scan_status !== 'Collected' && (
+                            <Button size="small" variant="contained" color="success" startIcon={<CheckCircleIcon />} onClick={() => { setCollectTarget(r); setCollectorName(r.patient_name || ''); }}>
+                              Mark Collected
+                            </Button>
+                          )}
+                        </Stack>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {reports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports found.</TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="md" fullWidth>
+        <DialogTitle className="no-print">Radiology Report — {viewReport?.report_id}</DialogTitle>
+        <DialogContent dividers>
+          {viewReport && (
+            <Box>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" justifyContent="center" sx={{ mb: 1.5, textAlign: { xs: 'center', sm: branding.logo_url ? 'left' : 'center' } }}>
+                {branding.logo_url && (
+                  <Box component="img" src={branding.logo_url} alt={branding.hospital_name || 'Hospital Logo'} sx={{ height: 60, maxWidth: 120, objectFit: 'contain' }} />
+                )}
+                <Box>
+                  <Typography variant="h6" fontWeight={800} sx={{ color: '#07364a' }}>
+                    {branding.hospital_name || 'Rahat City Scan Center'}
+                  </Typography>
+                  {branding.tagline && <Typography variant="body2" color="secondary.main" fontWeight={600}>{branding.tagline}</Typography>}
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    {[branding.address, branding.phone_primary, branding.phone_secondary, branding.email].filter(Boolean).join(' · ')}
+                  </Typography>
+                </Box>
+              </Stack>
+              <Typography variant="subtitle2" align="center" sx={{ letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 700 }}>
+                Radiology Diagnostic Report
+              </Typography>
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="body2"><strong>Patient:</strong> {viewReport.patient_name} ({viewReport.age}y / {viewReport.gender}) · ID: {viewReport.patient_id}</Typography>
+              <Box sx={{ mb: 1.5 }}>
+                <Typography variant="body2" component="span"><strong>Order:</strong> {viewReport.order_id}</Typography>
+                <Box sx={{ mt: 0.5 }}>
+                  <OrderedTestsList
+                    orderedTests={viewReport.ordered_tests}
+                    fallbackTitle={viewReport.test_title_snapshot}
+                    fallbackIds={viewReport.test_id_snapshot}
+                  />
+                </Box>
+              </Box>
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="subtitle2">Clinical Indication</Typography>
+              <Typography variant="body2" paragraph>{viewReport.clinical_indication || '—'}</Typography>
+              <Typography variant="subtitle2">Technique (Hitachi CT)</Typography>
+              <Typography variant="body2" paragraph>{viewReport.technique || '—'}</Typography>
+              <Typography variant="subtitle2">Findings</Typography>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }} paragraph>{viewReport.findings || '—'}</Typography>
+              <Typography variant="subtitle2">Impression</Typography>
+              <Typography variant="body2" fontWeight={700} paragraph>{viewReport.impression || '—'}</Typography>
+              <Typography variant="caption" color="text.secondary">Signed by: <strong>{viewReport.radiologist_name}</strong> · {formatDateTime(viewReport.finalized_at)}</Typography>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setViewReport(null)}>Close</Button>
+          {viewReport?.status === 'Finalized' && <Button variant="contained" startIcon={<PrintIcon />} onClick={() => handlePrint(viewReport)}>Print Report</Button>}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(collectTarget)} onClose={() => setCollectTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Record Report Collection</DialogTitle>
+        <DialogContent dividers>
+          <TextField fullWidth required label="Collected By (Patient / Attendant Name)" value={collectorName} onChange={(e) => setCollectorName(e.target.value)} sx={{ mt: 1 }} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCollectTarget(null)}>Cancel</Button>
+          <Button variant="contained" color="success" onClick={handleCollect} disabled={!collectorName.trim()}>Confirm Collection</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  );
+}

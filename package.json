@@ -1,0 +1,31 @@
+{
+  "name": "rahat-city-scan-center",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Rahat City Scan Center - Unified Next.js Full-Stack Diagnostic Imaging & Radiology Management System",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:init": "node src/lib/database/initDb.js"
+  },
+  "dependencies": {
+    "@emotion/cache": "^11.14.0",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.0",
+    "@mui/icons-material": "^6.4.6",
+    "@mui/material": "^6.4.6",
+    "@mui/material-nextjs": "^6.4.6",
+    "archiver": "^7.0.1",
+    "axios": "^1.8.1",
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.7",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.12.0",
+    "next": "^15.2.0",
+    "rahat-city-scan-center": "file:",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "uuid": "^11.0.5"
+  }
+}
