@@ -436,7 +436,7 @@ export function RegisterPatientPage() {
                       <Grid size={{ xs: 12 }}>
                         <Box
                           sx={{
-                            borderRadius: 2,
+                            borderRadius: 0,
                             bgcolor: '#f8fafc',
                             border: '1px solid #cbd5e1',
                             overflow: 'hidden',

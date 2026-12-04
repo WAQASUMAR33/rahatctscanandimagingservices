@@ -362,9 +362,9 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                   <Grid key={f.id} size={{ xs: 12, sm: 4 }}>
                     <Card variant="outlined"><CardContent sx={{ p: 1.5 }}>
                       {isImg ? (
-                        <Box component="img" src={getAuthFileUrl(`/dicom/files/${f.id}`)} alt={f.original_name} sx={{ width: '100%', height: 160, objectFit: 'contain', bgcolor: '#000', borderRadius: 1 }} />
+                        <Box component="img" src={getAuthFileUrl(`/dicom/files/${f.id}`)} alt={f.original_name} sx={{ width: '100%', height: 160, objectFit: 'contain', bgcolor: '#000', borderRadius: 0 }} />
                       ) : (
-                        <Box sx={{ height: 160, bgcolor: '#0f172a', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 1 }}><Typography variant="caption">DICOM Slice #{f.slice_number}</Typography></Box>
+                        <Box sx={{ height: 160, bgcolor: '#0f172a', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 0 }}><Typography variant="caption">DICOM Slice #{f.slice_number}</Typography></Box>
                       )}
                       <Typography variant="caption" noWrap display="block" sx={{ mt: 1 }}>{f.original_name} ({formatBytes(f.file_size)})</Typography>
                     </CardContent></Card>

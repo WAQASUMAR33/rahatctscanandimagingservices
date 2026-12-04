@@ -174,7 +174,7 @@ export default function Layout({ children }) {
             sx={{
               width: 38,
               height: 38,
-              borderRadius: 2.5,
+              borderRadius: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -277,7 +277,7 @@ export default function Layout({ children }) {
               }}
               sx={{
                 position: 'relative',
-                borderRadius: 2.5,
+                borderRadius: 0,
                 mb: 0.5,
                 py: 0.95,
                 px: isCompact ? 1 : 1.5,
@@ -306,7 +306,7 @@ export default function Layout({ children }) {
                         top: '20%',
                         bottom: '20%',
                         width: 3.5,
-                        borderRadius: '0 4px 4px 0',
+                        borderRadius: 0,
                         bgcolor: '#2dd4bf',
                         boxShadow: '0 0 10px rgba(45, 212, 191, 0.8)',
                       },
@@ -351,7 +351,7 @@ export default function Layout({ children }) {
         sx={{
           p: isCompact ? 1.2 : 1.6,
           m: 1.2,
-          borderRadius: 2.5,
+          borderRadius: 0,
           bgcolor: 'rgba(255, 255, 255, 0.06)',
           border: '1px solid rgba(255, 255, 255, 0.08)',
           textAlign: isCompact ? 'center' : 'left',
@@ -475,7 +475,7 @@ export default function Layout({ children }) {
                   gap: 1,
                   px: { xs: 1.1, sm: 1.5 },
                   py: 0.65,
-                  borderRadius: 2.5,
+                  borderRadius: 0,
                   bgcolor: 'rgba(15, 23, 42, 0.04)',
                   border: '1px solid rgba(15, 23, 42, 0.09)',
                   color: 'text.secondary',
@@ -502,7 +502,7 @@ export default function Layout({ children }) {
                     fontSize: '0.68rem',
                     fontWeight: 700,
                     fontFamily: 'inherit',
-                    borderRadius: 1,
+                    borderRadius: 0,
                     bgcolor: '#ffffff',
                     border: '1px solid rgba(15, 23, 42, 0.14)',
                     color: 'text.secondary',
@@ -550,7 +550,7 @@ export default function Layout({ children }) {
               onClose={() => setAnchorEl(null)}
               transformOrigin={{ horizontal: 'right', vertical: 'top' }}
               anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
-              PaperProps={{ sx: { mt: 1, minWidth: 210, borderRadius: 3, boxShadow: '0 12px 32px rgba(15,23,42,0.14)' } }}
+              PaperProps={{ sx: { mt: 1, minWidth: 210, borderRadius: 0, boxShadow: '0 12px 32px rgba(15,23,42,0.14)' } }}
             >
               <Box sx={{ px: 2, py: 1.2 }}>
                 <Typography variant="subtitle2" fontWeight={700}>{user?.full_name}</Typography>
@@ -620,7 +620,7 @@ export default function Layout({ children }) {
         onClose={() => setQuickOpen(false)}
         maxWidth="xs"
         fullWidth
-        PaperProps={{ sx: { borderRadius: 3.5, overflow: 'hidden' } }}
+        PaperProps={{ sx: { borderRadius: 0, overflow: 'hidden' } }}
       >
         <Box sx={{ p: 2, borderBottom: '1px solid rgba(15,23,42,0.08)' }}>
           <TextField
@@ -655,7 +655,7 @@ export default function Layout({ children }) {
                   onClick={() => handleQuickJump(item.path)}
                   selected={isCurrent}
                   sx={{
-                    borderRadius: 2,
+                    borderRadius: 0,
                     mb: 0.4,
                     py: 1,
                     '&:hover .quick-arrow': { opacity: 1, transform: 'translateX(2px)' },

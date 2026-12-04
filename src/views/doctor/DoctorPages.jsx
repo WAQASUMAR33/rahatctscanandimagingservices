@@ -527,7 +527,7 @@ export function DoctorDicomImagesPage() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   overflow: 'hidden',
-                  borderRadius: 2,
+                  borderRadius: 0,
                   bgcolor: '#000',
                 }}
               >

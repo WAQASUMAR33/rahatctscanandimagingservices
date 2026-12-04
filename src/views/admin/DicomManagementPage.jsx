@@ -561,7 +561,7 @@ export default function DicomManagementPage() {
                         variant="determinate"
                         value={storageStatus.totals.usagePercent}
                         color={storageStatus.totals.usagePercent > 85 ? 'error' : storageStatus.totals.usagePercent > 65 ? 'warning' : 'primary'}
-                        sx={{ my: 1.5, height: 10, borderRadius: 5 }}
+                        sx={{ my: 1.5, height: 10, borderRadius: 0 }}
                       />
                       <Typography variant="caption" color="text.secondary" display="block">
                         {storageStatus.totals.usagePercent}% of {storageStatus.totals.maxStorageGb} GB cap ·{' '}

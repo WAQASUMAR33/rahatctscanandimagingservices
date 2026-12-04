@@ -151,7 +151,7 @@ export default function AdminDashboardPage() {
                       <Box
                         sx={{
                           p: 0.9,
-                          borderRadius: 2.2,
+                          borderRadius: 0,
                           bgcolor: 'rgba(11, 85, 116, 0.1)',
                           color: 'primary.main',
                           display: 'flex',
@@ -205,7 +205,7 @@ export default function AdminDashboardPage() {
                           sx={{
                             mt: 0.5,
                             p: 1.4,
-                            borderRadius: 2.5,
+                            borderRadius: 0,
                             bgcolor: '#f8fafc',
                             border: '1px solid #e2e8f0',
                           }}
@@ -236,7 +236,7 @@ export default function AdminDashboardPage() {
                       <Box
                         sx={{
                           p: 0.9,
-                          borderRadius: 2.2,
+                          borderRadius: 0,
                           bgcolor: 'rgba(13, 148, 136, 0.1)',
                           color: 'secondary.main',
                           display: 'flex',
@@ -260,7 +260,7 @@ export default function AdminDashboardPage() {
                           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') router.push(tile.path); }}
                           sx={{
                             p: 1.5,
-                            borderRadius: 2.5,
+                            borderRadius: 0,
                             bgcolor: tile.bg,
                             border: `1px solid ${tile.border}`,
                             cursor: 'pointer',

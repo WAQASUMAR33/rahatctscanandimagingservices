@@ -256,7 +256,7 @@ export function DicomViewerPage() {
 
         <Grid size={{ xs: 12, md: 9 }}>
           <Card sx={{ bgcolor: '#020617', color: '#e2e8f0' }}><CardContent>
-            <Box sx={{ height: { xs: 280, sm: 380, md: 480 }, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 2, bgcolor: '#000' }}>
+            <Box sx={{ height: { xs: 280, sm: 380, md: 480 }, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 0, bgcolor: '#000' }}>
               {studyDetail?.study?.storage_status === 'Purged' ? (
                 <Box sx={{ textAlign: 'center', p: 4, maxWidth: 460 }}>
                   <Typography variant="h6" color="#fbbf24" gutterBottom>CT Images Purged (15-Day Retention Policy)</Typography>
@@ -388,7 +388,7 @@ export function ReportEditorPage() {
             </Grid>
             <Grid size={{ xs: 12, sm: 6 }}>
               {selectedOrder && (
-                <Box sx={{ p: 1.5, bgcolor: '#f8fafc', borderRadius: 2, border: '1px solid #e2e8f0' }}>
+                <Box sx={{ p: 1.5, bgcolor: '#f8fafc', borderRadius: 0, border: '1px solid #e2e8f0' }}>
                   <Typography variant="body2" sx={{ mb: 0.5 }}>
                     <strong>{selectedOrder.patient_name}</strong> ({selectedOrder.age}y / {selectedOrder.gender}) ·{' '}
                     <StatusChip status={existingReport?.status || selectedOrder.scan_status} />

@@ -160,7 +160,7 @@ export default function BrandingManagementPage() {
                   sx={{
                     display: 'inline-flex',
                     p: 1.5,
-                    borderRadius: 3,
+                    borderRadius: 0,
                     bgcolor: 'rgba(11, 79, 108, 0.1)',
                     color: 'primary.main',
                     mb: 1.5,
@@ -244,7 +244,7 @@ export default function BrandingManagementPage() {
                           width: 140,
                           height: 84,
                           border: '1px dashed #94a3b8',
-                          borderRadius: 2,
+                          borderRadius: 0,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',

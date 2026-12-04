@@ -45,7 +45,7 @@ let theme = createTheme({
     button: { fontFamily: headingFont, textTransform: 'none', fontWeight: 600, letterSpacing: '0.005em' },
   },
   shape: {
-    borderRadius: 12,
+    borderRadius: 0,
   },
   shadows: [
     'none',
@@ -73,8 +73,8 @@ let theme = createTheme({
     MuiCard: {
       styleOverrides: {
         root: {
-          borderRadius: 16,
-          border: '1px solid rgba(15, 23, 42, 0.075)',
+          borderRadius: 0,
+          border: '1px solid rgba(15, 23, 42, 0.085)',
           boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.03)',
           overflow: 'hidden',
           transition: 'box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -83,8 +83,11 @@ let theme = createTheme({
     },
     MuiPaper: {
       styleOverrides: {
+        root: {
+          borderRadius: 0,
+        },
         rounded: {
-          borderRadius: 14,
+          borderRadius: 0,
         },
       },
     },
@@ -95,7 +98,7 @@ let theme = createTheme({
           backgroundColor: 'rgba(15, 23, 42, 0.45)',
         },
         paper: {
-          borderRadius: 18,
+          borderRadius: 0,
           boxShadow: '0 24px 64px rgba(15, 23, 42, 0.22)',
           border: '1px solid rgba(255, 255, 255, 0.6)',
         },
@@ -117,7 +120,7 @@ let theme = createTheme({
           width: '100%',
           overflowX: 'auto',
           WebkitOverflowScrolling: 'touch',
-          borderRadius: 12,
+          borderRadius: 0,
         },
       },
     },
@@ -169,7 +172,7 @@ let theme = createTheme({
       },
       styleOverrides: {
         root: {
-          borderRadius: 10,
+          borderRadius: 0,
           whiteSpace: 'nowrap',
           paddingInline: 16,
           transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, background-color 160ms ease',
@@ -215,7 +218,7 @@ let theme = createTheme({
     MuiOutlinedInput: {
       styleOverrides: {
         root: {
-          borderRadius: 10,
+          borderRadius: 0,
           backgroundColor: '#fcfdfe',
           transition: 'box-shadow 160ms ease, border-color 160ms ease, background-color 160ms ease',
           '&:hover .MuiOutlinedInput-notchedOutline': {
@@ -232,7 +235,7 @@ let theme = createTheme({
       styleOverrides: {
         indicator: {
           height: 3,
-          borderRadius: '3px 3px 0 0',
+          borderRadius: 0,
           background: 'linear-gradient(90deg, #0b5574 0%, #0d9488 100%)',
         },
       },
@@ -243,7 +246,7 @@ let theme = createTheme({
           fontFamily: headingFont,
           fontWeight: 600,
           minHeight: 48,
-          borderRadius: '10px 10px 0 0',
+          borderRadius: 0,
           transition: 'background-color 160ms ease, color 160ms ease',
           '&:hover': {
             backgroundColor: 'rgba(11, 85, 116, 0.04)',
@@ -258,7 +261,7 @@ let theme = createTheme({
     MuiAlert: {
       styleOverrides: {
         root: {
-          borderRadius: 12,
+          borderRadius: 0,
           border: '1px solid rgba(15, 23, 42, 0.06)',
         },
       },
@@ -267,7 +270,17 @@ let theme = createTheme({
       styleOverrides: {
         root: {
           fontWeight: 600,
-          borderRadius: 8,
+          borderRadius: 0,
+        },
+      },
+    },
+    MuiLinearProgress: {
+      styleOverrides: {
+        root: {
+          borderRadius: 0,
+        },
+        bar: {
+          borderRadius: 0,
         },
       },
     },

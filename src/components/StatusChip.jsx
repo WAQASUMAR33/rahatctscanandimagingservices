@@ -95,7 +95,7 @@ export default function StatusChip({ status, size = 'small' }) {
         fontWeight: 700,
         fontSize: '0.73rem',
         height: size === 'small' ? 24 : 28,
-        borderRadius: '999px',
+        borderRadius: 0,
         '& .MuiChip-label': {
           px: 1.15,
         },

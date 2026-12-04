@@ -15,7 +15,7 @@ export default function PageHeader({ title, subtitle, actions }) {
         mb: { xs: 2.2, sm: 3 },
         px: { xs: 2, sm: 2.6 },
         py: { xs: 1.8, sm: 2.2 },
-        borderRadius: 3.5,
+        borderRadius: 0,
         background: 'linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(240,249,255,0.75) 100%)',
         border: '1px solid rgba(11, 85, 116, 0.1)',
         boxShadow: '0 2px 12px rgba(15, 23, 42, 0.035)',

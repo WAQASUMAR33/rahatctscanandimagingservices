@@ -131,7 +131,7 @@ export default function LoginPage() {
                 sx={{
                   width: 48,
                   height: 48,
-                  borderRadius: 3,
+                  borderRadius: 0,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -168,7 +168,7 @@ export default function LoginPage() {
                     display: 'flex',
                     gap: 1.8,
                     p: 2,
-                    borderRadius: 3,
+                    borderRadius: 0,
                     bgcolor: 'rgba(255, 255, 255, 0.06)',
                     border: '1px solid rgba(255, 255, 255, 0.1)',
                     backdropFilter: 'blur(8px)',
@@ -178,7 +178,7 @@ export default function LoginPage() {
                     sx={{
                       width: 40,
                       height: 40,
-                      borderRadius: 2.5,
+                      borderRadius: 0,
                       bgcolor: 'rgba(45, 212, 191, 0.15)',
                       display: 'flex',
                       alignItems: 'center',
@@ -217,7 +217,7 @@ export default function LoginPage() {
             sx={{
               maxWidth: 460,
               width: '100%',
-              borderRadius: 4,
+              borderRadius: 0,
               bgcolor: 'rgba(255, 255, 255, 0.97)',
               boxShadow: '0 24px 64px rgba(5, 30, 44, 0.35)',
               border: '1px solid rgba(255, 255, 255, 0.5)',
@@ -229,7 +229,7 @@ export default function LoginPage() {
                   sx={{
                     display: 'inline-flex',
                     p: 1.5,
-                    borderRadius: 3,
+                    borderRadius: 0,
                     background: 'linear-gradient(135deg, rgba(11, 85, 116, 0.12) 0%, rgba(13, 148, 136, 0.14) 100%)',
                     color: 'primary.main',
                     mb: 1.5,
@@ -335,7 +335,7 @@ export default function LoginPage() {
                         sx={{
                           px: 1.4,
                           py: 0.9,
-                          borderRadius: 2.2,
+                          borderRadius: 0,
                           cursor: 'pointer',
                           bgcolor: selected ? acc.bg : '#f8fafc',
                           border: '1px solid',

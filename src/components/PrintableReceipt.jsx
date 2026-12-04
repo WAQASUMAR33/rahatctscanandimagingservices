@@ -48,7 +48,7 @@ export default function PrintableReceipt({ branding = {}, order = {} }) {
         bgcolor: '#ffffff',
         color: '#0f172a',
         border: '1.5px solid #0b4f6c',
-        borderRadius: 1.5,
+        borderRadius: 0,
       }}
     >
       {/* Dynamic Hospital Branding Header from Database */}
@@ -100,7 +100,7 @@ export default function PrintableReceipt({ branding = {}, order = {} }) {
       </Stack>
 
       {branding.receipt_header_note && (
-        <Box sx={{ py: 0.5, px: 1.5, my: 1, borderRadius: 1, bgcolor: '#f1f5f9', textAlign: 'center' }}>
+        <Box sx={{ py: 0.5, px: 1.5, my: 1, borderRadius: 0, bgcolor: '#f1f5f9', textAlign: 'center' }}>
           <Typography variant="caption" fontWeight={600} color="text.secondary">
             {branding.receipt_header_note}
           </Typography>
@@ -113,7 +113,7 @@ export default function PrintableReceipt({ branding = {}, order = {} }) {
           color: '#ffffff',
           py: 0.65,
           px: 1.5,
-          borderRadius: 1,
+          borderRadius: 0,
           my: 1.5,
           display: 'flex',
           justifyContent: 'space-between',
@@ -214,7 +214,7 @@ export default function PrintableReceipt({ branding = {}, order = {} }) {
       </Table>
 
       {/* Financial Totals Box */}
-      <Box sx={{ bgcolor: '#f8fafc', p: 1.4, borderRadius: 1.2, border: '1px solid #cbd5e1' }}>
+      <Box sx={{ bgcolor: '#f8fafc', p: 1.4, borderRadius: 0, border: '1px solid #cbd5e1' }}>
         <Stack spacing={0.65}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
             <Typography variant="body2" color="text.secondary">

@@ -91,7 +91,7 @@ export default function StatCard({ title, value, subtitle, icon, color = 'primar
             className="stat-icon-box"
             sx={{
               p: { xs: 1.1, sm: 1.3 },
-              borderRadius: 3,
+              borderRadius: 0,
               bgcolor: accent.iconBg,
               color,
               display: 'flex',

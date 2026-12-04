@@ -23,7 +23,7 @@ export default function SectionSkeleton() {
       </Grid>
       <Card>
         <CardContent>
-          <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 2 }} />
+          <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 0 }} />
         </CardContent>
       </Card>
     </Box>
