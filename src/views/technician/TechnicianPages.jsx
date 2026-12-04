@@ -112,23 +112,58 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
     if (!importFiles.length) return;
     setUploading(true);
     try {
-      const formData = new FormData();
-      if (importOrder) {
-        formData.append('order_db_id', String(importOrder.id));
-        formData.append('accession_number', importOrder.accession_number || '');
-        formData.append('patient_id_dicom', importOrder.patient_id || '');
-        formData.append('patient_name_dicom', importOrder.patient_name || '');
-        formData.append('study_description', importDesc || importOrder.test_title_snapshot);
+      const modeRes = await api.get('/dicom/storage/mode').catch(() => ({ data: { storageMode: 'local' } }));
+      const storageMode = modeRes.data?.storageMode || 'local';
+
+      if (storageMode === 'hostinger') {
+        const tokenRes = await api.post('/dicom/storage/upload-token');
+        const { uploadUrl, storageDate, folderRel } = tokenRes.data;
+        const uploadedMeta = [];
+        const batchSize = 5;
+
+        for (let i = 0; i < importFiles.length; i += batchSize) {
+          const batch = importFiles.slice(i, i + batchSize);
+          const fd = new FormData();
+          for (const f of batch) fd.append('files[]', f);
+          const upResp = await fetch(uploadUrl, { method: 'POST', body: fd });
+          const upJson = await upResp.json().catch(() => ({}));
+          if (!upResp.ok || !upJson.ok) {
+            throw new Error(upJson.message || `Hostinger upload failed (HTTP ${upResp.status}).`);
+          }
+          uploadedMeta.push(...(upJson.files || []));
+        }
+
+        const regRes = await api.post('/dicom/studies/register-remote', {
+          order_db_id: importOrder ? importOrder.id : '',
+          accession_number: importOrder?.accession_number || '',
+          patient_id_dicom: importOrder?.patient_id || '',
+          patient_name_dicom: importOrder?.patient_name || '',
+          study_description: importDesc || importOrder?.test_title_snapshot || 'Hitachi CT Scan Study',
+          storage_date: storageDate,
+          folder_rel: folderRel,
+          files: uploadedMeta,
+        });
+        setSnackbar({ open: true, message: regRes.data.message, severity: 'success' });
+      } else {
+        const formData = new FormData();
+        if (importOrder) {
+          formData.append('order_db_id', String(importOrder.id));
+          formData.append('accession_number', importOrder.accession_number || '');
+          formData.append('patient_id_dicom', importOrder.patient_id || '');
+          formData.append('patient_name_dicom', importOrder.patient_name || '');
+          formData.append('study_description', importDesc || importOrder.test_title_snapshot);
+        }
+        for (const f of importFiles) formData.append('files', f);
+        const res = await api.post('/dicom/manual-import', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+        setSnackbar({ open: true, message: res.data.message, severity: 'success' });
       }
-      for (const f of importFiles) formData.append('files', f);
-      const res = await api.post('/dicom/manual-import', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+
       setImportOrder(null);
       setImportFiles([]);
       setImportDesc('');
       load();
     } catch (err) {
-      setSnackbar({ open: true, message: err.response?.data?.message || 'Manual import failed.', severity: 'error' });
+      setSnackbar({ open: true, message: err.response?.data?.message || err.message || 'Manual import failed.', severity: 'error' });
     } finally {
       setUploading(false);
     }
@@ -297,11 +332,15 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                     <TableCell><StatusChip status={s.verification_status} /></TableCell>
                     <TableCell>{s.archive_id ? `${s.archive_id} ${s.drive_upload_status ? `(${s.drive_upload_status})` : ''}` : '—'}</TableCell>
                     <TableCell align="right">
-                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
-                        <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
-                        {s.verification_status !== 'Verified' && <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>}
-                        {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
-                      </Stack>
+                      {s.storage_status === 'Purged' ? (
+                        <StatusChip status="Purged" />
+                      ) : (
+                        <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                          <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
+                          {s.verification_status !== 'Verified' && <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>}
+                          {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
+                        </Stack>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

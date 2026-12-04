@@ -48,6 +48,8 @@ const STATUS_COLOR_MAP = {
   STAT: 'error',
   Urgent: 'warning',
   Routine: 'default',
+  Expired: 'error',
+  Purged: 'default',
 };
 
 export default function StatusChip({ status, size = 'small' }) {
@@ -56,7 +58,7 @@ export default function StatusChip({ status, size = 'small' }) {
       label={status || '—'}
       size={size}
       color={STATUS_COLOR_MAP[status] || 'default'}
-      variant={status === 'Inactive' || status === 'Untested' || status === 'Routine' ? 'outlined' : 'filled'}
+      variant={status === 'Inactive' || status === 'Untested' || status === 'Routine' || status === 'Purged' ? 'outlined' : 'filled'}
     />
   );
 }

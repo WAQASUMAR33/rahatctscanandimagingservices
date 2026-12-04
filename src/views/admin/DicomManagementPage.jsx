@@ -8,6 +8,7 @@ import {
   Card,
   CardContent,
   Checkbox,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -17,10 +18,12 @@ import {
   FormControlLabel,
   Grid2 as Grid,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Select,
   Snackbar,
   Stack,
+  Switch,
   Tab,
   Table,
   TableBody,
@@ -39,12 +42,15 @@ import DnsIcon from '@mui/icons-material/Dns';
 import SyncIcon from '@mui/icons-material/Sync';
 import LinkIcon from '@mui/icons-material/Link';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import StorageIcon from '@mui/icons-material/Storage';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
+import PreviewIcon from '@mui/icons-material/Preview';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
-import { formatDateTime } from '@/utils/format';
+import { formatBytes, formatDateTime } from '@/utils/format';
 
 export default function DicomManagementPage() {
   const [tab, setTab] = useState(0);
@@ -65,20 +71,34 @@ export default function DicomManagementPage() {
 
   const [matchStudy, setMatchStudy] = useState(null);
   const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [storageStatus, setStorageStatus] = useState(null);
+  const [policyForm, setPolicyForm] = useState({ retention_days: 15, max_storage_gb: 40, auto_cleanup_enabled: true });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [runningCleanup, setRunningCleanup] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const loadAll = useCallback(async () => {
     try {
-      const [cfgRes, studRes, logRes, ordRes] = await Promise.all([
+      const [cfgRes, studRes, logRes, ordRes, storRes] = await Promise.all([
         api.get('/dicom/config'),
         api.get('/dicom/studies'),
         api.get('/dicom/logs'),
         api.get('/patients/orders'),
+        api.get('/dicom/storage/status'),
       ]);
       setConfig(cfgRes.data.config);
       setStudies(studRes.data.studies || []);
       setLogs(logRes.data.logs || []);
       setOrders(ordRes.data.orders || []);
+      setStorageStatus(storRes.data || null);
+      if (storRes.data?.policy) {
+        setPolicyForm({
+          retention_days: storRes.data.policy.retention_days ?? 15,
+          max_storage_gb: storRes.data.policy.max_storage_gb ?? 40,
+          auto_cleanup_enabled: storRes.data.policy.auto_cleanup_enabled !== false,
+        });
+      }
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to load DICOM data.', severity: 'error' });
     }
@@ -163,6 +183,50 @@ export default function DicomManagementPage() {
     }
   };
 
+  const handleSavePolicy = async (e) => {
+    e.preventDefault();
+    setSavingPolicy(true);
+    try {
+      const res = await api.put('/dicom/storage/policy', policyForm);
+      setStorageStatus(res.data.status || null);
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to save retention policy.', severity: 'error' });
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleRunCleanup = async (dryRun = false) => {
+    setRunningCleanup(true);
+    try {
+      const res = await api.post('/dicom/storage/cleanup', { dryRun });
+      setCleanupResult(res.data);
+      setSnackbar({
+        open: true,
+        message: dryRun
+          ? `Dry Run: ${res.data.purgedDates?.length || 0} expired date(s) would be removed.`
+          : res.data.summary || 'Sliding window cleanup finished.',
+        severity: dryRun ? 'info' : 'success',
+      });
+      if (!dryRun) loadAll();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Storage cleanup failed.', severity: 'error' });
+    } finally {
+      setRunningCleanup(false);
+    }
+  };
+
+  const handlePurgeSingleStudy = async (study) => {
+    try {
+      const res = await api.delete(`/dicom/studies/${study.id}/images`);
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      loadAll();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to purge study images.', severity: 'error' });
+    }
+  };
+
   const unmatchedStudies = studies.filter((s) => s.match_status === 'Unmatched');
   const errorLogs = logs.filter((l) => l.log_level === 'ERROR');
   const filteredLogs = logLevelFilter === 'All' ? logs : logs.filter((l) => l.log_level === logLevelFilter);
@@ -189,6 +253,7 @@ export default function DicomManagementPage() {
           <Tab label={`Unmatched Studies (${unmatchedStudies.length})`} />
           <Tab label={`Processing Logs (${logs.length})`} />
           <Tab label={`Integration Errors (${errorLogs.length})`} />
+          <Tab label="Storage & 15-Day Retention" />
         </Tabs>
 
         <CardContent>
@@ -335,12 +400,15 @@ export default function DicomManagementPage() {
             <TableContainer>
               <Table size="small">
                 <TableHead>
-                  <TableRow><TableCell>Study UID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Source</TableCell><TableCell>Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell>Received</TableCell></TableRow>
+                  <TableRow><TableCell>Study UID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Date Bucket</TableCell><TableCell>Files</TableCell><TableCell>Match / Verify</TableCell><TableCell>Storage</TableCell><TableCell align="right">Action</TableCell></TableRow>
                 </TableHead>
                 <TableBody>
                   {studies.map((s) => (
                     <TableRow key={s.id} hover>
-                      <TableCell><Typography variant="caption" fontWeight={600}>{s.study_uid}</Typography></TableCell>
+                      <TableCell>
+                        <Typography variant="caption" fontWeight={600} display="block">{s.study_uid}</Typography>
+                        <Typography variant="caption" color="text.secondary">{formatDateTime(s.received_at)}</Typography>
+                      </TableCell>
                       <TableCell>{s.patient_name || s.patient_name_dicom || 'Unknown'} ({s.order_id || 'Unlinked'})</TableCell>
                       <TableCell>
                         <OrderedTestsList
@@ -349,11 +417,31 @@ export default function DicomManagementPage() {
                           fallbackIds={s.test_id_snapshot}
                         />
                       </TableCell>
-                      <TableCell><StatusChip status={s.source_type} /></TableCell>
+                      <TableCell>
+                        <Typography variant="caption" fontWeight={700} display="block">
+                          {s.storage_date ? String(s.storage_date).slice(0, 10) : '—'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">{s.storage_provider || 'local'}</Typography>
+                      </TableCell>
                       <TableCell>{s.instance_count}</TableCell>
-                      <TableCell><StatusChip status={s.match_status} /></TableCell>
-                      <TableCell><StatusChip status={s.verification_status} /></TableCell>
-                      <TableCell>{formatDateTime(s.received_at)}</TableCell>
+                      <TableCell>
+                        <Stack direction="row" spacing={0.5} flexWrap="wrap">
+                          <StatusChip status={s.match_status} />
+                          <StatusChip status={s.verification_status} />
+                        </Stack>
+                      </TableCell>
+                      <TableCell>
+                        <StatusChip status={s.storage_status || 'Active'} />
+                      </TableCell>
+                      <TableCell align="right">
+                        {s.storage_status !== 'Purged' ? (
+                          <Button size="small" color="warning" variant="outlined" onClick={() => handlePurgeSingleStudy(s)}>
+                            Purge Images
+                          </Button>
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">Report Kept</Typography>
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                   {studies.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No DICOM studies received yet.</TableCell></TableRow>}
@@ -436,6 +524,189 @@ export default function DicomManagementPage() {
                 </TableBody>
               </Table>
             </TableContainer>
+          )}
+
+          {tab === 6 && storageStatus && (
+            <Box>
+              <Alert severity="info" icon={<StorageIcon />} sx={{ mb: 2.5 }}>
+                <strong>{storageStatus.window.retentionDays}-Day Sliding Window Backup Policy:</strong> Keeping active CT images for{' '}
+                <strong>{storageStatus.window.keepFrom}</strong> to <strong>{storageStatus.window.keepTo}</strong> (inclusive).
+                When <strong>{storageStatus.window.nextRolloverDate}</strong> arrives, images from{' '}
+                <strong>{storageStatus.window.nextExpiryDate}</strong> will be automatically removed to make room for new scans.
+                Patient profiles, receipts, billing, and finalized radiology reports are <strong>never deleted</strong>.
+              </Alert>
+
+              {storageStatus.remoteError && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  Hostinger Storage Bridge Warning: {storageStatus.remoteError}
+                </Alert>
+              )}
+
+              <Grid container spacing={2.5} sx={{ mb: 3 }}>
+                <Grid size={{ xs: 12, md: 6 }}>
+                  <Card variant="outlined" sx={{ height: '100%' }}>
+                    <CardContent>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                        <Typography variant="subtitle1" fontWeight={700}>Active Storage Quota</Typography>
+                        <Chip
+                          size="small"
+                          color={storageStatus.storageMode === 'hostinger' ? 'primary' : 'default'}
+                          label={storageStatus.storageMode === 'hostinger' ? 'Hostinger Private Storage' : 'Local Server Disk'}
+                        />
+                      </Stack>
+                      <Typography variant="h5" fontWeight={800}>
+                        {formatBytes(storageStatus.totals.activeBytes)} / {storageStatus.totals.maxStorageGb} GB
+                      </Typography>
+                      <LinearProgress
+                        variant="determinate"
+                        value={storageStatus.totals.usagePercent}
+                        color={storageStatus.totals.usagePercent > 85 ? 'error' : storageStatus.totals.usagePercent > 65 ? 'warning' : 'primary'}
+                        sx={{ my: 1.5, height: 10, borderRadius: 5 }}
+                      />
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        {storageStatus.totals.usagePercent}% of {storageStatus.totals.maxStorageGb} GB cap ·{' '}
+                        <strong>{storageStatus.totals.activeStudies}</strong> active study(ies) ·{' '}
+                        <strong>{storageStatus.totals.purgedStudies}</strong> purged study(ies) ·{' '}
+                        <strong>{storageStatus.totals.expiredDateCount}</strong> expired date bucket(s) ready to purge
+                      </Typography>
+                      {storageStatus.policy.last_cleanup_at && (
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                          Last cleanup: {formatDateTime(storageStatus.policy.last_cleanup_at)} — {storageStatus.policy.last_cleanup_summary}
+                        </Typography>
+                      )}
+                      <Stack direction="row" spacing={1.5} sx={{ mt: 2 }} flexWrap="wrap">
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          startIcon={<PreviewIcon />}
+                          disabled={runningCleanup}
+                          onClick={() => handleRunCleanup(true)}
+                        >
+                          Preview Cleanup (Dry Run)
+                        </Button>
+                        <Button
+                          variant="contained"
+                          color="warning"
+                          size="small"
+                          startIcon={<DeleteSweepIcon />}
+                          disabled={runningCleanup}
+                          onClick={() => handleRunCleanup(false)}
+                        >
+                          {runningCleanup ? 'Cleaning...' : `Run ${storageStatus.window.retentionDays}-Day Cleanup Now`}
+                        </Button>
+                      </Stack>
+                      {cleanupResult && (
+                        <Alert severity={cleanupResult.dryRun ? 'info' : 'success'} sx={{ mt: 2 }}>
+                          {cleanupResult.dryRun ? (
+                            <>
+                              <strong>Dry Run Preview:</strong> Kept window <strong>{cleanupResult.keptWindow}</strong>.{' '}
+                              {cleanupResult.purgedDates?.length > 0
+                                ? `Dates to remove: ${cleanupResult.purgedDates.map((d) => d.date).join(', ')} (${cleanupResult.studiesPurged} study(ies), ~${formatBytes(cleanupResult.estimatedFreedBytes)}).`
+                                : 'No expired date buckets found.'}
+                            </>
+                          ) : (
+                            cleanupResult.summary
+                          )}
+                        </Alert>
+                      )}
+                    </CardContent>
+                  </Card>
+                </Grid>
+
+                <Grid size={{ xs: 12, md: 6 }}>
+                  <Card variant="outlined" sx={{ height: '100%' }}>
+                    <CardContent component="form" onSubmit={handleSavePolicy}>
+                      <Typography variant="subtitle1" fontWeight={700} gutterBottom>
+                        Sliding Window Retention Settings
+                      </Typography>
+                      <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <TextField
+                            fullWidth
+                            type="number"
+                            label="Backup Retention Days"
+                            value={policyForm.retention_days}
+                            onChange={(e) => setPolicyForm((p) => ({ ...p, retention_days: Number(e.target.value) }))}
+                            inputProps={{ min: 1, max: 365 }}
+                            helperText="Default: 15 days (Day 16 removes Day 1)"
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <TextField
+                            fullWidth
+                            type="number"
+                            label="Max Storage Cap (GB)"
+                            value={policyForm.max_storage_gb}
+                            onChange={(e) => setPolicyForm((p) => ({ ...p, max_storage_gb: Number(e.target.value) }))}
+                            inputProps={{ min: 1, max: 2000 }}
+                            helperText="Safety ceiling (default: 40 GB)"
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12 }}>
+                          <FormControlLabel
+                            control={
+                              <Switch
+                                checked={Boolean(policyForm.auto_cleanup_enabled)}
+                                onChange={(e) => setPolicyForm((p) => ({ ...p, auto_cleanup_enabled: e.target.checked }))}
+                              />
+                            }
+                            label="Automatically purge oldest date when a new day starts"
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12 }}>
+                          <Button type="submit" variant="contained" startIcon={<SaveIcon />} disabled={savingPolicy}>
+                            {savingPolicy ? 'Saving...' : 'Save Retention Policy'}
+                          </Button>
+                        </Grid>
+                      </Grid>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1 }}>
+                Date-Partitioned Storage Buckets (YYYY-MM-DD)
+              </Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Date Folder</TableCell>
+                      <TableCell align="right">Active Studies</TableCell>
+                      <TableCell align="right">Purged Studies</TableCell>
+                      <TableCell align="right">Files / ZIPs</TableCell>
+                      <TableCell align="right">Storage Size</TableCell>
+                      <TableCell>Window Position</TableCell>
+                      <TableCell>Auto-Remove On</TableCell>
+                      <TableCell>Status</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(storageStatus.buckets || []).map((b) => (
+                      <TableRow key={b.date} hover>
+                        <TableCell><strong>{b.date}</strong></TableCell>
+                        <TableCell align="right">{b.activeStudies}</TableCell>
+                        <TableCell align="right">{b.purgedStudies}</TableCell>
+                        <TableCell align="right">{b.activeFiles} / {b.activeZipCount}</TableCell>
+                        <TableCell align="right">{formatBytes(b.effectiveBytes)}</TableCell>
+                        <TableCell>
+                          {b.status === 'Active' ? `Day ${b.windowDay} of ${storageStatus.window.retentionDays}` : 'Outside Window'}
+                        </TableCell>
+                        <TableCell>{b.expiresOn}</TableCell>
+                        <TableCell><StatusChip status={b.status} /></TableCell>
+                      </TableRow>
+                    ))}
+                    {(!storageStatus.buckets || storageStatus.buckets.length === 0) && (
+                      <TableRow>
+                        <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                          No date-partitioned CT storage buckets recorded yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
           )}
         </CardContent>
       </Card>

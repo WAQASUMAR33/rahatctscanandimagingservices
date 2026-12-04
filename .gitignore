@@ -4,5 +4,6 @@ out/
 .env
 .env*.local
 uploads/
+hostinger-storage/config.php
 *.log
 .DS_Store

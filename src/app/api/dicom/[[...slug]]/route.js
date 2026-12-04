@@ -10,6 +10,17 @@ import { logActivity, logDicomEvent } from '@/lib/utils/auditLogger';
 import { testTcpConnectivity, testDicomAssociation, checkOrthancServer } from '@/lib/utils/dicomNetwork';
 import { getDoctorProfileForUser, buildDoctorPatientScope } from '@/lib/database/ensureDoctorSchema';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
+import {
+  getStorageConfig,
+  getClinicDateString,
+  buildHostingerSignedUrl,
+  callHostingerEndpoint,
+  getStorageStatus,
+  runSlidingWindowCleanup,
+  maybeAutoRunDailyCleanup,
+  purgeSingleStudyImages,
+} from '@/lib/storage/dicomStorage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,11 +72,39 @@ export async function GET(request, context) {
     }
   }
 
+  // GET /api/dicom/storage/mode — Admin & Technician (for direct Hostinger vs local upload)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'mode') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    const cfg = getStorageConfig();
+    return NextResponse.json({
+      storageMode: cfg.mode,
+      hostingerConfigured: cfg.hostingerConfigured,
+      timezone: cfg.timezone,
+      today: getClinicDateString(),
+    });
+  }
+
+  // GET /api/dicom/storage/status — Admin ONLY (15-day sliding window & 40 GB quota dashboard)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'status') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      const referenceDate = searchParams.get('referenceDate') || null;
+      const status = await getStorageStatus(referenceDate);
+      return NextResponse.json(status);
+    } catch (err) {
+      console.error('[DICOM Storage] Status error:', err);
+      return NextResponse.json({ message: 'Failed to load storage retention status.' }, { status: 500 });
+    }
+  }
+
   // GET /api/dicom/studies
   if (slug.length === 1 && slug[0] === 'studies') {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
     try {
+      await ensureStorageRetentionSchema();
       const matchStatus = searchParams.get('matchStatus');
       const verificationStatus = searchParams.get('verificationStatus');
       const search = searchParams.get('search');
@@ -117,6 +156,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
     try {
+      await ensureStorageRetentionSchema();
       const id = Number(slug[1]);
       const [[study]] = await pool.query(
         `SELECT ds.*,
@@ -150,9 +190,10 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist', 'Doctor']);
     if (auth.error) return auth.error;
     try {
+      await ensureStorageRetentionSchema();
       const fileId = Number(slug[1]);
       const [[fileRow]] = await pool.query(
-        `SELECT f.*, ds.patient_db_id
+        `SELECT f.*, ds.patient_db_id, ds.storage_provider, ds.storage_status
          FROM dicom_study_files f
          JOIN dicom_studies ds ON ds.id = f.study_db_id
          WHERE f.id = ?`,
@@ -170,6 +211,28 @@ export async function GET(request, context) {
         if (!allowed) {
           return NextResponse.json({ message: 'Access denied to this patient DICOM image.' }, { status: 403 });
         }
+      }
+
+      if (fileRow.storage_status === 'Purged') {
+        return NextResponse.json(
+          { message: 'Images for this study were purged under the 15-day retention policy. The radiology report remains available.' },
+          { status: 410 }
+        );
+      }
+
+      if (fileRow.storage_provider === 'hostinger') {
+        const signedUrl = buildHostingerSignedUrl(
+          'download.php',
+          {
+            action: 'download',
+            path: fileRow.file_path,
+            mime: fileRow.mime_type || 'application/octet-stream',
+            filename: fileRow.original_name || fileRow.file_name,
+            inline: '1',
+          },
+          300
+        );
+        return NextResponse.redirect(signedUrl, 302);
       }
 
       const fullPath = path.resolve(UPLOADS_ROOT, fileRow.file_path);
@@ -195,6 +258,7 @@ export async function GET(request, context) {
   if (slug.length === 1 && slug[0] === 'archives') {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
+    await ensureStorageRetentionSchema();
     const [archives] = await pool.query(
       `SELECT za.*, ds.study_uid, ds.verification_status,
               p.patient_id, p.full_name AS patient_name,
@@ -218,6 +282,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist', 'Doctor']);
     if (auth.error) return auth.error;
     try {
+      await ensureStorageRetentionSchema();
       const id = Number(slug[1]);
       const [[archive]] = await pool.query(
         `SELECT za.*, ds.patient_db_id
@@ -238,6 +303,36 @@ export async function GET(request, context) {
         if (!allowed) {
           return NextResponse.json({ message: 'Access denied to this patient archive.' }, { status: 403 });
         }
+      }
+
+      if (archive.storage_status === 'Purged') {
+        return NextResponse.json(
+          { message: 'This ZIP archive was purged under the 15-day retention policy.' },
+          { status: 410 }
+        );
+      }
+
+      if (archive.storage_provider === 'hostinger') {
+        await logActivity({
+          request,
+          user: auth.user,
+          action: 'ZIP_ARCHIVE_DOWNLOADED',
+          module: 'ZIP Archives',
+          entityType: 'ZipArchive',
+          entityId: archive.archive_id,
+        });
+        const signedUrl = buildHostingerSignedUrl(
+          'download.php',
+          {
+            action: 'download',
+            path: archive.file_path,
+            mime: 'application/zip',
+            filename: archive.file_name,
+            inline: '0',
+          },
+          300
+        );
+        return NextResponse.redirect(signedUrl, 302);
       }
 
       const fullPath = path.resolve(UPLOADS_ROOT, archive.file_path);
@@ -321,6 +416,49 @@ export async function GET(request, context) {
 
 export async function PUT(request, context) {
   const { slug = [] } = await context.params;
+
+  // PUT /api/dicom/storage/policy — Admin ONLY (Update 15-day window & 40 GB limit)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'policy') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureStorageRetentionSchema();
+      const body = await request.json().catch(() => ({}));
+      const retentionDays = Math.max(1, Math.min(365, Math.round(Number(body.retention_days ?? 15))));
+      const maxStorageGb = Math.max(1, Math.min(2000, Number(body.max_storage_gb ?? 40)));
+      const autoCleanupEnabled = body.auto_cleanup_enabled === false ? 0 : 1;
+
+      const existing = await getDicomConfigRow();
+      if (!existing) return NextResponse.json({ message: 'DICOM configuration not initialized.' }, { status: 404 });
+
+      await pool.query(
+        `UPDATE dicom_config
+         SET retention_days = ?, max_storage_gb = ?, auto_cleanup_enabled = ?, updated_by = ?
+         WHERE id = ?`,
+        [retentionDays, maxStorageGb, autoCleanupEnabled, auth.user.id, existing.id]
+      );
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'STORAGE_RETENTION_POLICY_UPDATED',
+        module: 'DICOM Storage',
+        entityType: 'DicomConfig',
+        entityId: String(existing.id),
+        newValues: { retention_days: retentionDays, max_storage_gb: maxStorageGb, auto_cleanup_enabled: Boolean(autoCleanupEnabled) },
+      });
+
+      const status = await getStorageStatus();
+      return NextResponse.json({
+        message: `Storage retention policy saved (${retentionDays}-day sliding window, ${maxStorageGb} GB cap).`,
+        status,
+      });
+    } catch (err) {
+      console.error('[DICOM Storage] Update policy error:', err);
+      return NextResponse.json({ message: 'Failed to update storage retention policy.' }, { status: 500 });
+    }
+  }
+
   if (slug.length !== 1 || slug[0] !== 'config') {
     return NextResponse.json({ message: 'Not found.' }, { status: 404 });
   }
@@ -434,6 +572,218 @@ export async function PUT(request, context) {
 
 export async function POST(request, context) {
   const { slug = [] } = await context.params;
+
+  // POST /api/dicom/storage/cleanup — Admin OR Hostinger Cron Job (x-cron-secret header)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'cleanup') {
+    const cfg = getStorageConfig();
+    const cronHeader = request.headers.get('x-cron-secret') || new URL(request.url).searchParams.get('cronSecret') || '';
+    const isCronAuthorized = Boolean(cfg.cronSecret && cronHeader && cronHeader === cfg.cronSecret);
+    let userId = null;
+
+    if (!isCronAuthorized) {
+      const auth = await requireAuth(request, ['Admin']);
+      if (auth.error) return auth.error;
+      userId = auth.user.id;
+    }
+
+    try {
+      const body = await request.json().catch(() => ({}));
+      const dryRun = Boolean(body.dryRun);
+      const referenceDate = body.referenceDate ? String(body.referenceDate) : null;
+      const result = await runSlidingWindowCleanup({
+        referenceDate,
+        dryRun,
+        triggeredBy: userId,
+        triggerSource: isCronAuthorized ? 'hostinger_cron' : 'manual_admin',
+      });
+      return NextResponse.json(result);
+    } catch (err) {
+      console.error('[DICOM Storage] Cleanup error:', err);
+      return NextResponse.json({ message: 'Failed to execute 15-day sliding window cleanup.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/storage/upload-token — Admin & Technician (direct browser upload to Hostinger)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'upload-token') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      const cfg = getStorageConfig();
+      if (cfg.mode !== 'hostinger') {
+        return NextResponse.json(
+          { message: 'Hostinger storage mode is not enabled on this server.', storageMode: 'local' },
+          { status: 400 }
+        );
+      }
+      const storageDate = getClinicDateString();
+      const folderName = `study_${Date.now()}_${uuidv4().slice(0, 8)}`;
+      const folderRel = path.posix.join('studies', storageDate, folderName);
+      const uploadUrl = buildHostingerSignedUrl(
+        'upload.php',
+        { action: 'upload', folder: folderRel },
+        900
+      );
+      return NextResponse.json({
+        storageMode: 'hostinger',
+        storageDate,
+        folderRel,
+        uploadUrl,
+        expiresInSeconds: 900,
+      });
+    } catch (err) {
+      console.error('[DICOM Storage] Upload token error:', err);
+      return NextResponse.json({ message: err.message || 'Failed to generate Hostinger upload token.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/studies/register-remote — Register files uploaded directly to Hostinger
+  if (slug.length === 2 && slug[0] === 'studies' && slug[1] === 'register-remote') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureStorageRetentionSchema();
+      const config = await getDicomConfigRow();
+      if (config && !config.manual_import_enabled) {
+        return NextResponse.json(
+          { message: 'Manual DICOM/image import is currently disabled by Admin in DICOM settings.' },
+          { status: 403 }
+        );
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const {
+        order_db_id = '',
+        accession_number = '',
+        patient_id_dicom = '',
+        patient_name_dicom = '',
+        study_description = 'Hitachi CT Scan Study (Hostinger Import)',
+        series_count = 1,
+        storage_date,
+        folder_rel,
+        files = [],
+      } = body;
+
+      if (!folder_rel || !Array.isArray(files) || files.length === 0) {
+        return NextResponse.json({ message: 'Uploaded Hostinger files metadata is required.' }, { status: 400 });
+      }
+
+      const storageDate = /^\d{4}-\d{2}-\d{2}$/.test(String(storage_date || ''))
+        ? String(storage_date)
+        : getClinicDateString();
+
+      let matchedOrder = null;
+      if (order_db_id) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id WHERE po.id = ? LIMIT 1`,
+          [Number(order_db_id)]
+        );
+        matchedOrder = found || null;
+      } else if (accession_number) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE po.accession_number = ? OR po.order_id = ? LIMIT 1`,
+          [String(accession_number).trim(), String(accession_number).trim()]
+        );
+        matchedOrder = found || null;
+      } else if (patient_id_dicom) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE p.patient_id = ? ORDER BY po.id DESC LIMIT 1`,
+          [String(patient_id_dicom).trim()]
+        );
+        matchedOrder = found || null;
+      }
+
+      const studyUid = `1.2.392.200036.9125.${Date.now()}.${Math.floor(1000 + Math.random() * 9000)}`;
+      const matchStatus = matchedOrder ? 'Matched' : 'Unmatched';
+
+      const [studyRes] = await pool.query(
+        `INSERT INTO dicom_studies
+          (study_uid, accession_number, patient_db_id, order_db_id,
+           patient_id_dicom, patient_name_dicom, study_description, modality,
+           manufacturer, machine_model, study_date, series_count, instance_count,
+           storage_path, storage_date, storage_provider, storage_status,
+           source_type, match_status, verification_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'CT', 'Hitachi', ?, NOW(), ?, ?, ?, ?, 'hostinger', 'Active', 'Manual Import', ?, 'Pending')`,
+        [
+          studyUid,
+          matchedOrder?.accession_number || (String(accession_number).trim() || null),
+          matchedOrder?.patient_db_id || null,
+          matchedOrder?.id || null,
+          matchedOrder?.patient_id || (String(patient_id_dicom).trim() || null),
+          matchedOrder?.full_name || (String(patient_name_dicom).trim() || null),
+          matchedOrder?.test_title_snapshot || String(study_description).trim(),
+          config?.machine_model || 'Hitachi CT',
+          Number(series_count || 1),
+          files.length,
+          String(folder_rel),
+          storageDate,
+          matchStatus,
+        ]
+      );
+
+      const studyDbId = studyRes.insertId;
+      for (let i = 0; i < files.length; i += 1) {
+        const f = files[i];
+        await pool.query(
+          `INSERT INTO dicom_study_files
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            studyDbId,
+            String(f.file_name || `slice_${i + 1}.dcm`),
+            String(f.original_name || f.file_name || `slice_${i + 1}.dcm`),
+            String(f.file_path),
+            String(f.mime_type || 'application/octet-stream'),
+            Number(f.file_size || 0),
+            `${studyUid}.${i + 1}`,
+            i + 1,
+          ]
+        );
+      }
+
+      if (matchedOrder) {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           WHERE id = ?`,
+          [matchedOrder.id]
+        );
+      }
+
+      if (config) {
+        await pool.query('UPDATE dicom_config SET last_successful_study_reception = NOW() WHERE id = ?', [config.id]);
+      }
+
+      await logDicomEvent({
+        level: matchedOrder ? 'INFO' : 'WARN',
+        eventType: 'HOSTINGER_IMPORT',
+        message: `Hostinger CT study stored in ${storageDate} (${files.length} file(s)) — ${matchStatus}${matchedOrder ? ` to ${matchedOrder.order_id}` : ''}.`,
+        studyUid,
+        userId: auth.user.id,
+      });
+
+      // Automatically enforce 15-day sliding window rollover once per new day
+      const autoCleanup = await maybeAutoRunDailyCleanup(auth.user.id);
+
+      const [[createdStudy]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyDbId]);
+      return NextResponse.json(
+        {
+          message: `Study uploaded to Hostinger (${files.length} file(s), bucket ${storageDate}) and marked as ${matchStatus}.`,
+          study: createdStudy,
+          autoCleanup,
+        },
+        { status: 201 }
+      );
+    } catch (err) {
+      console.error('[DICOM] Register Hostinger study error:', err);
+      return NextResponse.json({ message: 'Failed to register uploaded study.' }, { status: 500 });
+    }
+  }
 
   // POST /api/dicom/test-connectivity
   if (slug.length === 1 && slug[0] === 'test-connectivity') {
@@ -692,9 +1042,11 @@ export async function POST(request, context) {
         matchedOrder = found || null;
       }
 
+      await ensureStorageRetentionSchema();
+      const storageDate = getClinicDateString();
       const folderName = `study_${Date.now()}_${uuidv4().slice(0, 8)}`;
-      const folderFull = path.join(STUDIES_DIR, folderName);
-      const folderRel = path.posix.join('studies', folderName);
+      const folderFull = path.join(STUDIES_DIR, storageDate, folderName);
+      const folderRel = path.posix.join('studies', storageDate, folderName);
       fs.mkdirSync(folderFull, { recursive: true });
 
       const studyUid = `1.2.392.200036.9125.${Date.now()}.${Math.floor(1000 + Math.random() * 9000)}`;
@@ -705,8 +1057,9 @@ export async function POST(request, context) {
           (study_uid, accession_number, patient_db_id, order_db_id,
            patient_id_dicom, patient_name_dicom, study_description, modality,
            manufacturer, machine_model, study_date, series_count, instance_count,
-           storage_path, source_type, match_status, verification_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'CT', 'Hitachi', ?, NOW(), ?, ?, ?, 'Manual Import', ?, 'Pending')`,
+           storage_path, storage_date, storage_provider, storage_status,
+           source_type, match_status, verification_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'CT', 'Hitachi', ?, NOW(), ?, ?, ?, ?, 'local', 'Active', 'Manual Import', ?, 'Pending')`,
         [
           studyUid,
           matchedOrder?.accession_number || (accession_number.trim() || null),
@@ -719,6 +1072,7 @@ export async function POST(request, context) {
           series_count,
           uploadedFiles.length,
           folderRel,
+          storageDate,
           matchStatus,
         ]
       );
@@ -757,14 +1111,20 @@ export async function POST(request, context) {
       await logDicomEvent({
         level: matchedOrder ? 'INFO' : 'WARN',
         eventType: 'MANUAL_IMPORT',
-        message: `Manual Hitachi CT study import (${uploadedFiles.length} file(s)) — ${matchStatus}${matchedOrder ? ` to ${matchedOrder.order_id}` : ''}.`,
+        message: `Manual Hitachi CT study import (${uploadedFiles.length} file(s), bucket ${storageDate}) — ${matchStatus}${matchedOrder ? ` to ${matchedOrder.order_id}` : ''}.`,
         studyUid,
         userId: auth.user.id,
       });
 
+      const autoCleanup = await maybeAutoRunDailyCleanup(auth.user.id);
+
       const [[createdStudy]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyDbId]);
       return NextResponse.json(
-        { message: `Study imported (${uploadedFiles.length} file(s)) and marked as ${matchStatus}.`, study: createdStudy },
+        {
+          message: `Study imported (${uploadedFiles.length} file(s), date bucket ${storageDate}) and marked as ${matchStatus}.`,
+          study: createdStudy,
+          autoCleanup,
+        },
         { status: 201 }
       );
     } catch (err) {
@@ -778,7 +1138,7 @@ export async function POST(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Technician']);
     if (auth.error) return auth.error;
     try {
-      ensureDirs();
+      await ensureStorageRetentionSchema();
       const studyId = Number(slug[1]);
       const [[study]] = await pool.query(
         `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id, po.test_id_snapshot, po.test_title_snapshot
@@ -789,57 +1149,89 @@ export async function POST(request, context) {
         [studyId]
       );
       if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+      if (study.storage_status === 'Purged') {
+        return NextResponse.json(
+          { message: 'Cannot generate ZIP: images for this study were purged under the 15-day retention policy.' },
+          { status: 410 }
+        );
+      }
 
       const [files] = await pool.query('SELECT * FROM dicom_study_files WHERE study_db_id = ?', [studyId]);
       const archiveId = await generateArchiveId();
       const safePatient = (study.patient_id || 'UNMATCHED').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const zipDate = study.storage_date
+        ? (typeof study.storage_date === 'string' ? study.storage_date.slice(0, 10) : getClinicDateString(study.storage_date))
+        : getClinicDateString();
       const zipFileName = `${archiveId}_${safePatient}.zip`;
-      const zipRelPath = path.posix.join('archives', zipFileName);
-      const zipFullPath = path.join(ARCHIVES_DIR, zipFileName);
+      const zipRelPath = path.posix.join('archives', zipDate, zipFileName);
 
-      await new Promise((resolve, reject) => {
-        const output = fs.createWriteStream(zipFullPath);
-        const archive = archiver('zip', { zlib: { level: 6 } });
-        output.on('close', resolve);
-        archive.on('error', reject);
-        archive.pipe(output);
+      const manifest = {
+        center: 'Rahat City Scan Center',
+        archive_id: archiveId,
+        generated_at: new Date().toISOString(),
+        study_uid: study.study_uid,
+        storage_date: zipDate,
+        manufacturer: study.manufacturer,
+        machine_model: study.machine_model,
+        patient_id: study.patient_id || study.patient_id_dicom,
+        patient_name: study.patient_name || study.patient_name_dicom,
+        order_id: study.order_id,
+        test_id: study.test_id_snapshot,
+        test_title: study.test_title_snapshot,
+        file_count: files.length,
+      };
 
-        archive.append(
-          JSON.stringify(
-            {
-              center: 'Rahat City Scan Center',
-              archive_id: archiveId,
-              generated_at: new Date().toISOString(),
-              study_uid: study.study_uid,
-              manufacturer: study.manufacturer,
-              machine_model: study.machine_model,
-              patient_id: study.patient_id || study.patient_id_dicom,
-              patient_name: study.patient_name || study.patient_name_dicom,
-              order_id: study.order_id,
-              test_id: study.test_id_snapshot,
-              test_title: study.test_title_snapshot,
-              file_count: files.length,
+      let zipSize = 0;
+      let zipProvider = 'local';
+
+      if (study.storage_provider === 'hostinger') {
+        zipProvider = 'hostinger';
+        const remoteZip = await callHostingerEndpoint(
+          'zip.php',
+          { action: 'zip' },
+          {
+            method: 'POST',
+            body: {
+              archive_rel_path: zipRelPath,
+              manifest,
+              files: files.map((f) => ({ file_path: f.file_path, original_name: f.original_name })),
             },
-            null,
-            2
-          ),
-          { name: 'study_manifest.json' }
-        );
-
-        for (const f of files) {
-          const fp = path.resolve(UPLOADS_ROOT, f.file_path);
-          if (fs.existsSync(fp)) {
-            archive.file(fp, { name: `images/${f.original_name}` });
+            ttlSeconds: 180,
           }
-        }
-        archive.finalize();
-      });
+        );
+        zipSize = Number(remoteZip.file_size || 0);
+      } else {
+        ensureDirs();
+        const zipDateDir = path.join(ARCHIVES_DIR, zipDate);
+        fs.mkdirSync(zipDateDir, { recursive: true });
+        const zipFullPath = path.join(zipDateDir, zipFileName);
 
-      const stat = fs.statSync(zipFullPath);
+        await new Promise((resolve, reject) => {
+          const output = fs.createWriteStream(zipFullPath);
+          const archive = archiver('zip', { zlib: { level: 6 } });
+          output.on('close', resolve);
+          archive.on('error', reject);
+          archive.pipe(output);
+
+          archive.append(JSON.stringify(manifest, null, 2), { name: 'study_manifest.json' });
+
+          for (const f of files) {
+            const fp = path.resolve(UPLOADS_ROOT, f.file_path);
+            if (fs.existsSync(fp)) {
+              archive.file(fp, { name: `images/${f.original_name}` });
+            }
+          }
+          archive.finalize();
+        });
+
+        zipSize = fs.statSync(zipFullPath).size;
+      }
+
       const [ins] = await pool.query(
-        `INSERT INTO zip_archives (archive_id, study_db_id, order_db_id, file_name, file_path, file_size, file_count, status, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Generated', ?)`,
-        [archiveId, study.id, study.order_db_id || null, zipFileName, zipRelPath, stat.size, files.length, auth.user.id]
+        `INSERT INTO zip_archives
+          (archive_id, study_db_id, order_db_id, file_name, file_path, storage_date, storage_provider, storage_status, file_size, file_count, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, 'Generated', ?)`,
+        [archiveId, study.id, study.order_db_id || null, zipFileName, zipRelPath, zipDate, zipProvider, zipSize, files.length, auth.user.id]
       );
 
       await logActivity({
@@ -849,7 +1241,7 @@ export async function POST(request, context) {
         module: 'ZIP Archives',
         entityType: 'ZipArchive',
         entityId: archiveId,
-        newValues: { study_uid: study.study_uid, file_size: stat.size },
+        newValues: { study_uid: study.study_uid, file_size: zipSize, storage_provider: zipProvider, storage_date: zipDate },
       });
 
       const [[createdArchive]] = await pool.query('SELECT * FROM zip_archives WHERE id = ?', [ins.insertId]);
@@ -1050,6 +1442,30 @@ export async function PATCH(request, context) {
     } catch (err) {
       console.error('[DICOM] Verify error:', err);
       return NextResponse.json({ message: 'Failed to verify study.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function DELETE(request, context) {
+  const { slug = [] } = await context.params;
+
+  // DELETE /api/dicom/studies/:id/images — Admin manual purge of one study's image files (keeps report & record)
+  if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'images') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      const studyId = Number(slug[1]);
+      const result = await purgeSingleStudyImages(studyId, auth.user.id);
+      if (!result) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+      return NextResponse.json({
+        message: `Images purged for study ${result.studyUid} (${result.filesDeleted} file(s) freed). Patient & report retained.`,
+        ...result,
+      });
+    } catch (err) {
+      console.error('[DICOM Storage] Single study purge error:', err);
+      return NextResponse.json({ message: 'Failed to purge study images.' }, { status: 500 });
     }
   }
 

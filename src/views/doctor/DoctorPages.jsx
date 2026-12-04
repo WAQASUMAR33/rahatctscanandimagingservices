@@ -531,7 +531,17 @@ export function DoctorDicomImagesPage() {
                   bgcolor: '#000',
                 }}
               >
-                {currentFile ? (
+                {studyDetail?.study?.storage_status === 'Purged' ? (
+                  <Box sx={{ textAlign: 'center', p: 4, maxWidth: 460 }}>
+                    <Typography variant="h6" color="#fbbf24" gutterBottom>
+                      CT Images Purged (15-Day Retention Policy)
+                    </Typography>
+                    <Typography variant="body2" color="#cbd5e1">
+                      DICOM image files for this study were automatically removed after the 15-day storage retention window.
+                      Your patient&apos;s finalized radiology report remains permanently available in Test Reports.
+                    </Typography>
+                  </Box>
+                ) : currentFile ? (
                   isImage ? (
                     <Box
                       component="img"

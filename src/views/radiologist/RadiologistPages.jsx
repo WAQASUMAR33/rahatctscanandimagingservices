@@ -257,7 +257,15 @@ export function DicomViewerPage() {
         <Grid size={{ xs: 12, md: 9 }}>
           <Card sx={{ bgcolor: '#020617', color: '#e2e8f0' }}><CardContent>
             <Box sx={{ height: { xs: 280, sm: 380, md: 480 }, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 2, bgcolor: '#000' }}>
-              {currentFile ? (
+              {studyDetail?.study?.storage_status === 'Purged' ? (
+                <Box sx={{ textAlign: 'center', p: 4, maxWidth: 460 }}>
+                  <Typography variant="h6" color="#fbbf24" gutterBottom>CT Images Purged (15-Day Retention Policy)</Typography>
+                  <Typography variant="body2" color="#cbd5e1">
+                    Image files for this study were automatically removed after the 15-day backup window to free storage for new scans.
+                    The patient record and finalized radiology report remain permanently available.
+                  </Typography>
+                </Box>
+              ) : currentFile ? (
                 isImage ? (
                   <Box component="img" src={getAuthFileUrl(`/dicom/files/${currentFile.id}`)} alt={currentFile.original_name} sx={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${zoom / 100})`, filter: `brightness(${brightness}%) contrast(${contrast}%) ${invert ? 'invert(1)' : ''}` }} />
                 ) : (

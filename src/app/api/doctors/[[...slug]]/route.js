@@ -9,6 +9,7 @@ import {
 } from '@/lib/database/ensureDoctorSchema';
 import { generateSequentialId, previewNextDoctorId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 
 export const runtime = 'nodejs';
@@ -176,6 +177,7 @@ export async function GET(request, context) {
     // GET /api/doctors/portal/studies
     if (sub === 'studies' && slug.length === 2) {
       try {
+        await ensureStorageRetentionSchema();
         const search = String(searchParams.get('search') || '').trim();
         const where = [scope.clause];
         const params = [...scope.params];
@@ -190,9 +192,10 @@ export async function GET(request, context) {
           `SELECT ds.id, ds.study_uid, ds.accession_number, ds.study_description, ds.modality,
                   ds.manufacturer, ds.machine_model, ds.series_count, ds.instance_count,
                   ds.verification_status, ds.received_at,
+                  ds.storage_date, ds.storage_status, ds.purged_at,
                   p.patient_id, p.full_name AS patient_name, p.age, p.gender,
                   po.id AS order_db_id, po.order_id, po.test_id_snapshot, po.test_title_snapshot,
-                  za.id AS archive_db_id, za.archive_id, za.file_size AS archive_size,
+                  za.id AS archive_db_id, za.archive_id, za.file_size AS archive_size, za.storage_status AS archive_storage_status,
                   rr.id AS report_db_id, rr.report_id,
                   CASE WHEN rr.status = 'Finalized' THEN 'Finalized' ELSE NULL END AS report_status
            FROM dicom_studies ds
@@ -216,6 +219,7 @@ export async function GET(request, context) {
     // GET /api/doctors/portal/studies/:id
     if (sub === 'studies' && slug.length === 3) {
       try {
+        await ensureStorageRetentionSchema();
         const studyId = Number(slug[2]);
         const [[study]] = await pool.query(
           `SELECT ds.*,
