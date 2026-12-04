@@ -13,6 +13,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   Typography,
@@ -23,6 +24,7 @@ import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import RouterIcon from '@mui/icons-material/Router';
 import DescriptionIcon from '@mui/icons-material/Description';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -61,6 +63,15 @@ export default function AdminDashboardPage() {
     );
   }
 
+  const pipelineTiles = [
+    { label: 'Pending Scans', value: data?.orders?.pendingScans || 0, color: '#b45309', bg: '#fffbeb', border: '#fde68a', path: '/admin/patients' },
+    { label: 'Ready for Reporting', value: data?.orders?.readyForReporting || 0, color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', path: '/admin/reports' },
+    { label: 'Draft Reports', value: data?.reports?.draftCount || 0, color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', path: '/admin/reports' },
+    { label: 'Ready Reports', value: data?.orders?.readyReports || 0, color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4', path: '/admin/reports' },
+    { label: 'Collected', value: data?.orders?.collectedReports || 0, color: '#15803d', bg: '#ecfdf5', border: '#bbf7d0', path: '/admin/patients' },
+    { label: 'Drive Uploads', value: data?.uploads?.completed || 0, color: '#0b5574', bg: '#ecfeff', border: '#a5f3fc', path: '/admin/drive' },
+  ];
+
   return (
     <Box>
       <PageHeader
@@ -96,6 +107,7 @@ export default function AdminDashboardPage() {
                 value={data.patients || 0}
                 subtitle={`Today's orders: ${data.today?.total || 0}`}
                 icon={<PeopleIcon />}
+                onClick={() => router.push('/admin/patients')}
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -105,6 +117,7 @@ export default function AdminDashboardPage() {
                 subtitle="Active tests in catalog"
                 icon={<BiotechIcon />}
                 color="secondary.main"
+                onClick={() => router.push('/admin/tests')}
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -114,6 +127,7 @@ export default function AdminDashboardPage() {
                 subtitle={`R:${data.users?.receptionists || 0} T:${data.users?.technicians || 0} Rad:${data.users?.radiologists || 0}`}
                 icon={<ManageAccountsIcon />}
                 color="info.main"
+                onClick={() => router.push('/admin/users')}
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -123,6 +137,7 @@ export default function AdminDashboardPage() {
                 subtitle={`Today: ${formatCurrency(data.today?.revenue || 0)}`}
                 icon={<AccountBalanceWalletIcon />}
                 color="success.main"
+                onClick={() => router.push('/admin/financials')}
               />
             </Grid>
           </Grid>
@@ -130,29 +145,39 @@ export default function AdminDashboardPage() {
           <Grid container spacing={2.5} sx={{ mb: 3 }}>
             <Grid size={{ xs: 12, md: 6 }}>
               <Card sx={{ height: '100%' }}>
-                <CardContent>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <RouterIcon color="primary" />
+                <CardContent sx={{ p: 2.6 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.2 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2 }}>
+                      <Box
+                        sx={{
+                          p: 0.9,
+                          borderRadius: 2.2,
+                          bgcolor: 'rgba(11, 85, 116, 0.1)',
+                          color: 'primary.main',
+                          display: 'flex',
+                        }}
+                      >
+                        <RouterIcon fontSize="small" />
+                      </Box>
                       <Typography variant="h6">Hitachi CT Machine — DICOM Status</Typography>
                     </Box>
-                    <Button size="small" onClick={() => router.push('/admin/dicom')}>
-                      Open Config &amp; Test
+                    <Button size="small" endIcon={<ArrowForwardIcon />} onClick={() => router.push('/admin/dicom')}>
+                      Open Config
                     </Button>
                   </Box>
 
                   {data.dicom ? (
-                    <Grid container spacing={1.5}>
+                    <Grid container spacing={1.8}>
                       <Grid size={{ xs: 6 }}>
-                        <Typography variant="caption" color="text.secondary">
+                        <Typography variant="caption" color="text.secondary" fontWeight={600}>
                           Manufacturer / Model
                         </Typography>
-                        <Typography variant="body2" fontWeight={600}>
+                        <Typography variant="body2" fontWeight={700} sx={{ mt: 0.3 }}>
                           {data.dicom.machine_manufacturer} — {data.dicom.machine_model}
                         </Typography>
                       </Grid>
                       <Grid size={{ xs: 6 }}>
-                        <Typography variant="caption" color="text.secondary">
+                        <Typography variant="caption" color="text.secondary" fontWeight={600}>
                           Transfer Mode
                         </Typography>
                         <Box sx={{ mt: 0.4 }}>
@@ -160,7 +185,7 @@ export default function AdminDashboardPage() {
                         </Box>
                       </Grid>
                       <Grid size={{ xs: 6 }}>
-                        <Typography variant="caption" color="text.secondary">
+                        <Typography variant="caption" color="text.secondary" fontWeight={600}>
                           Connection Status
                         </Typography>
                         <Box sx={{ mt: 0.4 }}>
@@ -168,20 +193,30 @@ export default function AdminDashboardPage() {
                         </Box>
                       </Grid>
                       <Grid size={{ xs: 6 }}>
-                        <Typography variant="caption" color="text.secondary">
+                        <Typography variant="caption" color="text.secondary" fontWeight={600}>
                           Last Study Reception
                         </Typography>
-                        <Typography variant="body2">
+                        <Typography variant="body2" fontWeight={500} sx={{ mt: 0.3 }}>
                           {formatDateTime(data.dicom.last_successful_study_reception)}
                         </Typography>
                       </Grid>
                       <Grid size={{ xs: 12 }}>
-                        <Typography variant="caption" color="text.secondary">
-                          DICOM Studies: <strong>{data.studies?.total || 0}</strong> total ·{' '}
-                          <strong>{data.studies?.unmatchedCount || 0}</strong> unmatched ·{' '}
-                          <strong>{data.studies?.verifiedCount || 0}</strong> verified ·{' '}
-                          <strong>{data.archives || 0}</strong> ZIP archives
-                        </Typography>
+                        <Box
+                          sx={{
+                            mt: 0.5,
+                            p: 1.4,
+                            borderRadius: 2.5,
+                            bgcolor: '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                          }}
+                        >
+                          <Typography variant="caption" color="text.secondary">
+                            DICOM Studies: <strong>{data.studies?.total || 0}</strong> total ·{' '}
+                            <strong>{data.studies?.unmatchedCount || 0}</strong> unmatched ·{' '}
+                            <strong>{data.studies?.verifiedCount || 0}</strong> verified ·{' '}
+                            <strong>{data.archives || 0}</strong> ZIP archives
+                          </Typography>
+                        </Box>
                       </Grid>
                     </Grid>
                   ) : (
@@ -195,53 +230,56 @@ export default function AdminDashboardPage() {
 
             <Grid size={{ xs: 12, md: 6 }}>
               <Card sx={{ height: '100%' }}>
-                <CardContent>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <DescriptionIcon color="secondary" />
+                <CardContent sx={{ p: 2.6 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.2 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2 }}>
+                      <Box
+                        sx={{
+                          p: 0.9,
+                          borderRadius: 2.2,
+                          bgcolor: 'rgba(13, 148, 136, 0.1)',
+                          color: 'secondary.main',
+                          display: 'flex',
+                        }}
+                      >
+                        <DescriptionIcon fontSize="small" />
+                      </Box>
                       <Typography variant="h6">Imaging &amp; Reporting Pipeline</Typography>
                     </Box>
-                    <Button size="small" onClick={() => router.push('/admin/analytics')}>
+                    <Button size="small" endIcon={<ArrowForwardIcon />} onClick={() => router.push('/admin/analytics')}>
                       Analytics
                     </Button>
                   </Box>
-                  <Grid container spacing={2}>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Pending Scans
-                      </Typography>
-                      <Typography variant="h5">{data.orders?.pendingScans || 0}</Typography>
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Ready for Reporting
-                      </Typography>
-                      <Typography variant="h5">{data.orders?.readyForReporting || 0}</Typography>
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Draft Reports
-                      </Typography>
-                      <Typography variant="h5">{data.reports?.draftCount || 0}</Typography>
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Ready Reports
-                      </Typography>
-                      <Typography variant="h5">{data.orders?.readyReports || 0}</Typography>
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Collected
-                      </Typography>
-                      <Typography variant="h5">{data.orders?.collectedReports || 0}</Typography>
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 4 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        Drive Uploads
-                      </Typography>
-                      <Typography variant="h5">{data.uploads?.completed || 0}</Typography>
-                    </Grid>
+                  <Grid container spacing={1.5}>
+                    {pipelineTiles.map((tile) => (
+                      <Grid key={tile.label} size={{ xs: 6, sm: 4 }}>
+                        <Box
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => router.push(tile.path)}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') router.push(tile.path); }}
+                          sx={{
+                            p: 1.5,
+                            borderRadius: 2.5,
+                            bgcolor: tile.bg,
+                            border: `1px solid ${tile.border}`,
+                            cursor: 'pointer',
+                            transition: 'transform 160ms ease, box-shadow 160ms ease',
+                            '&:hover': {
+                              transform: 'translateY(-2px)',
+                              boxShadow: '0 6px 14px rgba(15, 23, 42, 0.08)',
+                            },
+                          }}
+                        >
+                          <Typography variant="caption" sx={{ color: tile.color, fontWeight: 700, display: 'block', lineHeight: 1.2 }}>
+                            {tile.label}
+                          </Typography>
+                          <Typography variant="h5" sx={{ mt: 0.6, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                            {tile.value}
+                          </Typography>
+                        </Box>
+                      </Grid>
+                    ))}
                   </Grid>
                 </CardContent>
               </Card>
@@ -249,48 +287,50 @@ export default function AdminDashboardPage() {
           </Grid>
 
           <Card>
-            <CardContent>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+            <CardContent sx={{ p: 2.6 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.8 }}>
                 <Typography variant="h6">Recent System Audit Activity</Typography>
-                <Button size="small" onClick={() => router.push('/admin/activity-logs')}>
+                <Button size="small" endIcon={<ArrowForwardIcon />} onClick={() => router.push('/admin/activity-logs')}>
                   View All Logs
                 </Button>
               </Box>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Time</TableCell>
-                    <TableCell>User</TableCell>
-                    <TableCell>Role</TableCell>
-                    <TableCell>Module</TableCell>
-                    <TableCell>Action</TableCell>
-                    <TableCell>Entity</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(data.recentActivity || []).map((log) => (
-                    <TableRow key={log.id} hover>
-                      <TableCell>{formatDateTime(log.created_at)}</TableCell>
-                      <TableCell>{log.username_snapshot || 'System'}</TableCell>
-                      <TableCell>{log.role_snapshot ? <StatusChip status={log.role_snapshot} /> : '—'}</TableCell>
-                      <TableCell>{log.module}</TableCell>
-                      <TableCell>
-                        <Typography variant="caption" fontWeight={600}>
-                          {log.action}
-                        </Typography>
-                      </TableCell>
-                      <TableCell>{log.entity_id || '—'}</TableCell>
-                    </TableRow>
-                  ))}
-                  {(!data.recentActivity || data.recentActivity.length === 0) && (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
                     <TableRow>
-                      <TableCell colSpan={6} align="center">
-                        No audit events recorded yet.
-                      </TableCell>
+                      <TableCell>Time</TableCell>
+                      <TableCell>User</TableCell>
+                      <TableCell>Role</TableCell>
+                      <TableCell>Module</TableCell>
+                      <TableCell>Action</TableCell>
+                      <TableCell>Entity</TableCell>
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {(data.recentActivity || []).map((log) => (
+                      <TableRow key={log.id} hover>
+                        <TableCell>{formatDateTime(log.created_at)}</TableCell>
+                        <TableCell><strong>{log.username_snapshot || 'System'}</strong></TableCell>
+                        <TableCell>{log.role_snapshot ? <StatusChip status={log.role_snapshot} /> : '—'}</TableCell>
+                        <TableCell>{log.module}</TableCell>
+                        <TableCell>
+                          <Typography variant="caption" fontWeight={700} color="primary.dark">
+                            {log.action}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>{log.entity_id || '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                    {(!data.recentActivity || data.recentActivity.length === 0) && (
+                      <TableRow>
+                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                          No audit events recorded yet.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
             </CardContent>
           </Card>
         </>

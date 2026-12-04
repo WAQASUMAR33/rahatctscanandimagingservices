@@ -1,15 +1,25 @@
 'use client';
 
 import React from 'react';
-import { Chip } from '@mui/material';
+import { Box, Chip } from '@mui/material';
 
-const STATUS_COLOR_MAP = {
+const TONE_STYLES = {
+  success: { bg: '#ecfdf5', text: '#15803d', border: '#bbf7d0', dot: '#22c55e' },
+  warning: { bg: '#fffbeb', text: '#b45309', border: '#fde68a', dot: '#f59e0b' },
+  error: { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca', dot: '#ef4444' },
+  info: { bg: '#f0f9ff', text: '#0369a1', border: '#bae6fd', dot: '#0ea5e9' },
+  primary: { bg: '#ecfeff', text: '#0b5574', border: '#a5f3fc', dot: '#0e7490' },
+  secondary: { bg: '#f0fdfa', text: '#0f766e', border: '#99f6e4', dot: '#14b8a6' },
+  neutral: { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', dot: '#94a3b8' },
+};
+
+const STATUS_TONE_MAP = {
   Active: 'success',
-  Inactive: 'default',
+  Inactive: 'neutral',
   Connected: 'success',
   Unreachable: 'error',
   Error: 'error',
-  Untested: 'default',
+  Untested: 'neutral',
   'Not Verified': 'warning',
   Configured: 'info',
   'Manual Fallback': 'secondary',
@@ -29,7 +39,7 @@ const STATUS_COLOR_MAP = {
   'Images Verified': 'secondary',
   'Ready for Reporting': 'info',
   Reported: 'success',
-  Collected: 'default',
+  Collected: 'neutral',
   Waiting: 'warning',
   'Report Prepared': 'info',
   Received: 'success',
@@ -47,18 +57,49 @@ const STATUS_COLOR_MAP = {
   ERROR: 'error',
   STAT: 'error',
   Urgent: 'warning',
-  Routine: 'default',
+  Routine: 'neutral',
   Expired: 'error',
-  Purged: 'default',
+  Purged: 'neutral',
 };
 
+const LIVE_PULSE_STATUSES = new Set(['Waiting', 'In Progress', 'Connected', 'Active', 'STAT']);
+
 export default function StatusChip({ status, size = 'small' }) {
+  const toneKey = STATUS_TONE_MAP[status] || 'neutral';
+  const style = TONE_STYLES[toneKey];
+  const shouldPulse = LIVE_PULSE_STATUSES.has(status);
+
   return (
     <Chip
-      label={status || '—'}
       size={size}
-      color={STATUS_COLOR_MAP[status] || 'default'}
-      variant={status === 'Inactive' || status === 'Untested' || status === 'Routine' || status === 'Purged' ? 'outlined' : 'filled'}
+      label={
+        <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.7 }}>
+          <Box
+            component="span"
+            className={shouldPulse ? 'rcsc-pulse-dot' : undefined}
+            sx={{
+              width: 6.5,
+              height: 6.5,
+              borderRadius: '50%',
+              bgcolor: style.dot,
+              flexShrink: 0,
+            }}
+          />
+          <span>{status || '—'}</span>
+        </Box>
+      }
+      sx={{
+        bgcolor: style.bg,
+        color: style.text,
+        border: `1px solid ${style.border}`,
+        fontWeight: 700,
+        fontSize: '0.73rem',
+        height: size === 'small' ? 24 : 28,
+        borderRadius: '999px',
+        '& .MuiChip-label': {
+          px: 1.15,
+        },
+      }}
     />
   );
 }
