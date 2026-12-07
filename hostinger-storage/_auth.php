@@ -82,17 +82,30 @@ function verify_signed_request(array $requiredKeys = []): array {
 function get_storage_root(): string {
     global $CONFIG;
     $root = rtrim((string)($CONFIG['storage_root'] ?? ''), '/\\');
-    if ($root === '') {
-        json_response(['ok' => false, 'message' => 'storage_root is not configured.'], 500);
+    if ($root !== '') {
+        if (!@is_dir($root)) {
+            @mkdir($root, 0750, true);
+        }
+        $real = @realpath($root);
+        if ($real !== false && @is_writable($real)) {
+            return $real;
+        }
     }
-    if (!is_dir($root)) {
-        @mkdir($root, 0750, true);
+
+    // Automatic fallback if Hostinger open_basedir restricts writing outside public_html
+    $fallback = __DIR__ . DIRECTORY_SEPARATOR . '_private_data';
+    if (!is_dir($fallback)) {
+        @mkdir($fallback, 0750, true);
     }
-    $real = realpath($root);
-    if ($real === false) {
+    $ht = $fallback . DIRECTORY_SEPARATOR . '.htaccess';
+    if (!file_exists($ht)) {
+        @file_put_contents($ht, "Require all denied\nOptions -Indexes\n");
+    }
+    $realFallback = realpath($fallback);
+    if ($realFallback === false) {
         json_response(['ok' => false, 'message' => 'Unable to access storage_root directory.'], 500);
     }
-    return $real;
+    return $realFallback;
 }
 
 function sanitize_relative_path(string $rel): string {

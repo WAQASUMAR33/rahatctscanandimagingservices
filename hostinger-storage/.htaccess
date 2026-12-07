@@ -3,3 +3,6 @@ Options -Indexes
 <FilesMatch "^(config\.php|config\.example\.php|_auth\.php|README\.md)$">
   Require all denied
 </FilesMatch>
+
+RewriteEngine On
+RewriteRule ^_private_data(/|$) - [F,L]
