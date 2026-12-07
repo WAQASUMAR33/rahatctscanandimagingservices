@@ -11,20 +11,30 @@ async function initDatabase() {
   const password = process.env.DB_PASSWORD || '';
   const dbName = process.env.DB_NAME || 'rahat_city_scan_center';
 
-  console.log(`[DB Init] Connecting to MySQL at ${host}:${port} as ${user}...`);
+  const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(host.toLowerCase());
+  console.log(`[DB Init] Connecting to MySQL at ${host}:${port} as ${user} (db: ${dbName})...`);
   const connection = await mysql.createConnection({
     host,
     port,
     user,
     password,
+    ...(isLocal ? {} : { database: dbName }),
+    connectTimeout: 20000,
     multipleStatements: true,
   });
 
   try {
     const schemaPath = path.join(__dirname, 'schema.sql');
     let schemaSql = fs.readFileSync(schemaPath, 'utf8');
-    if (dbName !== 'rahat_city_scan_center') {
-      schemaSql = schemaSql.replaceAll('rahat_city_scan_center', dbName);
+    if (isLocal) {
+      if (dbName !== 'rahat_city_scan_center') {
+        schemaSql = schemaSql.replaceAll('rahat_city_scan_center', dbName);
+      }
+    } else {
+      // Remote shared MySQL (e.g. Hostinger) forbids CREATE DATABASE — connect directly to dbName
+      schemaSql = schemaSql
+        .replace(/CREATE\s+DATABASE\s+IF\s+NOT\s+EXISTS[\s\S]*?;/i, '')
+        .replace(/USE\s+`?rahat_city_scan_center`?\s*;/i, '');
     }
 
     await connection.query(schemaSql);
