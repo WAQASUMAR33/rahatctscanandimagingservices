@@ -542,6 +542,29 @@ export default function DicomManagementPage() {
                 </Alert>
               )}
 
+              <Card variant="outlined" sx={{ mb: 2.5, bgcolor: '#f8fafc' }}>
+                <CardContent sx={{ py: 1.8 }}>
+                  <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} spacing={1.5}>
+                    <Box>
+                      <Typography variant="subtitle2" fontWeight={700} color="primary.dark">
+                        Direct DICOM Auto-Upload Pipeline (Hitachi CT → Local Orthanc → Hostinger Storage)
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
+                        Active Storage Endpoint:{' '}
+                        <strong>{storageStatus.hostingerUrl || 'Local Server Storage'}</strong> · Auto-Synced DICOM Studies:{' '}
+                        <strong>{studies.filter((s) => s.source_type === 'Orthanc DICOM').length}</strong> · Manual Imports:{' '}
+                        <strong>{studies.filter((s) => s.source_type !== 'Orthanc DICOM').length}</strong>
+                      </Typography>
+                    </Box>
+                    <Chip
+                      size="small"
+                      color={storageStatus.storageMode === 'hostinger' ? 'success' : 'warning'}
+                      label={storageStatus.storageMode === 'hostinger' ? 'Direct Hostinger Upload Active' : 'Local Mode'}
+                    />
+                  </Stack>
+                </CardContent>
+              </Card>
+
               <Grid container spacing={2.5} sx={{ mb: 3 }}>
                 <Grid size={{ xs: 12, md: 6 }}>
                   <Card variant="outlined" sx={{ height: '100%' }}>

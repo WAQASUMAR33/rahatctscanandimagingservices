@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+/**
+ * Rahat City Scan Center — Automatic Hitachi CT / Orthanc -> Hostinger -> Live Vercel Bridge
+ *
+ * Runs on the Clinic PC on the same LAN as the Hitachi CT Scanner & local Orthanc server.
+ * Zero external npm packages required (uses Node.js 18+ built-in fetch, FormData, and Blob).
+ *
+ * Flow:
+ *   Hitachi CT (C-STORE :4242)
+ *     -> Local Orthanc (:8042)
+ *       -> bridge.mjs detects completed (stable) study
+ *         -> Requests signed upload URL from live Vercel App (/api/dicom/bridge/upload-token)
+ *         -> Uploads slices directly to Hostinger upload.php (bypasses Vercel 4.5 MB limit)
+ *         -> Registers study & DICOM tags on live Vercel App (/api/dicom/bridge/register-study)
+ *            which auto-matches the Patient Order in Hostinger MySQL & enforces 15-day retention.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE = path.join(__dirname, 'bridge.env');
+const STATE_FILE = path.join(__dirname, 'synced_studies.json');
+
+function loadEnvFile(filePath) {
+  const out = {};
+  if (!fs.existsSync(filePath)) return out;
+  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
+}
+
+const fileEnv = loadEnvFile(ENV_FILE);
+const cfg = (key, fallback = '') => String(process.env[key] ?? fileEnv[key] ?? fallback).trim();
+
+const VERCEL_APP_URL = cfg('VERCEL_APP_URL', 'https://rahatctscanandimagingservices.vercel.app').replace(/\/+$/, '');
+const BRIDGE_SECRET = cfg('BRIDGE_SECRET', '');
+const ORTHANC_URL = cfg('ORTHANC_URL', 'http://127.0.0.1:8042').replace(/\/+$/, '');
+const ORTHANC_USERNAME = cfg('ORTHANC_USERNAME', 'orthanc');
+const ORTHANC_PASSWORD = cfg('ORTHANC_PASSWORD', 'orthanc');
+const POLL_INTERVAL_MS = Math.max(5, Number(cfg('POLL_INTERVAL_SECONDS', '10'))) * 1000;
+const BATCH_SIZE = Math.max(1, Math.min(10, Number(cfg('UPLOAD_BATCH_SIZE', '5'))));
+const INCLUDE_PNG_PREVIEW = cfg('INCLUDE_PNG_PREVIEW', 'true').toLowerCase() !== 'false';
+const INCLUDE_RAW_DICOM = cfg('INCLUDE_RAW_DICOM', 'true').toLowerCase() !== 'false';
+
+if (!BRIDGE_SECRET || BRIDGE_SECRET === 'CHANGE_ME_MATCHING_HOSTINGER_STORAGE_SECRET') {
+  console.error('[Bridge] ERROR: Please set BRIDGE_SECRET in clinic-orthanc-bridge/bridge.env (must match HOSTINGER_STORAGE_SECRET in Vercel).');
+  process.exit(1);
+}
+
+const orthancAuthHeader =
+  ORTHANC_USERNAME || ORTHANC_PASSWORD
+    ? `Basic ${Buffer.from(`${ORTHANC_USERNAME}:${ORTHANC_PASSWORD}`).toString('base64')}`
+    : null;
+
+function loadSyncedSet() {
+  try {
+    if (fs.existsSync(STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      return new Set(Array.isArray(parsed) ? parsed : []);
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return new Set();
+}
+
+function saveSyncedSet(set) {
+  try {
+    fs.writeFileSync(STATE_FILE, JSON.stringify([...set], null, 2));
+  } catch (err) {
+    console.warn('[Bridge] Could not save synced_studies.json:', err.message);
+  }
+}
+
+async function orthancFetch(urlPath, { responseType = 'json' } = {}) {
+  const headers = {};
+  if (orthancAuthHeader) headers.Authorization = orthancAuthHeader;
+  const res = await fetch(`${ORTHANC_URL}${urlPath}`, { headers });
+  if (!res.ok) {
+    throw new Error(`Orthanc ${urlPath} failed (HTTP ${res.status})`);
+  }
+  if (responseType === 'buffer') {
+    return Buffer.from(await res.arrayBuffer());
+  }
+  return res.json();
+}
+
+async function vercelApi(apiPath, { method = 'GET', body = null } = {}) {
+  const headers = { 'x-bridge-secret': BRIDGE_SECRET };
+  if (body !== null) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${VERCEL_APP_URL}/api${apiPath}`, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { raw: text.slice(0, 300) };
+  }
+  if (!res.ok) {
+    throw new Error(json.message || `Vercel API ${apiPath} failed (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+async function uploadBatchToHostinger(uploadUrl, items) {
+  const fd = new FormData();
+  for (const item of items) {
+    const blob = new Blob([item.buffer], { type: item.mimeType });
+    fd.append('files[]', blob, item.fileName);
+  }
+  const res = await fetch(uploadUrl, { method: 'POST', body: fd });
+  const text = await res.text();
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { ok: false, raw: text.slice(0, 300) };
+  }
+  if (!res.ok || !json.ok) {
+    throw new Error(json.message || `Hostinger upload failed (HTTP ${res.status})`);
+  }
+  return json.files || [];
+}
+
+async function syncSingleStudy(orthancStudyId, syncedSet) {
+  const study = await orthancFetch(`/studies/${orthancStudyId}`);
+  // Wait until Orthanc marks the study stable (all slices received from Hitachi CT)
+  if (study.IsStable === false) {
+    console.log(`[Bridge] Study ${orthancStudyId} is still receiving slices from CT scanner — waiting...`);
+    return;
+  }
+
+  const mainTags = study.MainDicomTags || {};
+  const patientTags = study.PatientMainDicomTags || {};
+  const studyUid = mainTags.StudyInstanceUID || `ORTHANC.${orthancStudyId}`;
+
+  // 1. Ask live Vercel app for a signed Hostinger upload token (and deduplicate)
+  const tokenRes = await vercelApi('/dicom/bridge/upload-token', {
+    method: 'POST',
+    body: {
+      study_uid: studyUid,
+      orthanc_study_id: orthancStudyId,
+    },
+  });
+
+  if (tokenRes.alreadySynced) {
+    syncedSet.add(orthancStudyId);
+    saveSyncedSet(syncedSet);
+    return;
+  }
+
+  const { uploadUrl, storageDate, folderRel } = tokenRes;
+  const seriesIds = Array.isArray(study.Series) ? study.Series : [];
+  let modality = 'CT';
+  let manufacturer = 'Hitachi';
+  let machineModel = 'Hitachi CT';
+
+  // Collect ordered instances across all series in the study
+  const orderedInstances = [];
+  for (let sIdx = 0; sIdx < seriesIds.length; sIdx += 1) {
+    const series = await orthancFetch(`/series/${seriesIds[sIdx]}`);
+    const sTags = series.MainDicomTags || {};
+    if (sTags.Modality) modality = sTags.Modality;
+    if (sTags.Manufacturer) manufacturer = sTags.Manufacturer;
+    if (sTags.ManufacturerModelName) machineModel = sTags.ManufacturerModelName;
+
+    const instIds = Array.isArray(series.Instances) ? series.Instances : [];
+    const instMeta = [];
+    for (const instId of instIds) {
+      const info = await orthancFetch(`/instances/${instId}`);
+      const iTags = info.MainDicomTags || {};
+      instMeta.push({
+        instId,
+        instanceNumber: Number(iTags.InstanceNumber || 0),
+        sopUid: iTags.SOPInstanceUID || `${studyUid}.${instId}`,
+      });
+    }
+    instMeta.sort((a, b) => a.instanceNumber - b.instanceNumber);
+    orderedInstances.push(...instMeta);
+  }
+
+  if (orderedInstances.length === 0) {
+    console.warn(`[Bridge] Study ${orthancStudyId} has 0 instances — skipping.`);
+    return;
+  }
+
+  console.log(
+    `[Bridge] Uploading Study ${studyUid} (${orderedInstances.length} CT slice(s), Patient: ${patientTags.PatientName || 'Unknown'}, Acc: ${mainTags.AccessionNumber || '—'}) directly to Hostinger...`
+  );
+
+  // 2. Download PNG preview + raw .dcm from Orthanc and upload directly to Hostinger in batches
+  const uploadedFiles = [];
+  let sliceCounter = 0;
+  let pendingBatch = [];
+
+  const flushBatch = async () => {
+    if (pendingBatch.length === 0) return;
+    const saved = await uploadBatchToHostinger(uploadUrl, pendingBatch);
+    for (let i = 0; i < saved.length; i += 1) {
+      uploadedFiles.push({
+        ...saved[i],
+        sop_instance_uid: pendingBatch[i].sopUid,
+        slice_number: pendingBatch[i].sliceNumber,
+      });
+    }
+    pendingBatch = [];
+  };
+
+  for (let idx = 0; idx < orderedInstances.length; idx += 1) {
+    const inst = orderedInstances[idx];
+    const numStr = String(idx + 1).padStart(4, '0');
+
+    // Rendered PNG preview for instant browser viewing by Radiologist / Doctor / Technician
+    if (INCLUDE_PNG_PREVIEW) {
+      try {
+        const pngBuf = await orthancFetch(`/instances/${inst.instId}/preview`, { responseType: 'buffer' });
+        sliceCounter += 1;
+        pendingBatch.push({
+          buffer: pngBuf,
+          mimeType: 'image/png',
+          fileName: `slice_${numStr}.png`,
+          sopUid: inst.sopUid,
+          sliceNumber: sliceCounter,
+        });
+        if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
+      } catch (err) {
+        console.warn(`[Bridge] Preview PNG skipped for instance ${inst.instId}: ${err.message}`);
+      }
+    }
+
+    // Raw DICOM (.dcm) for diagnostic workstation download & ZIP packaging
+    if (INCLUDE_RAW_DICOM) {
+      const dcmBuf = await orthancFetch(`/instances/${inst.instId}/file`, { responseType: 'buffer' });
+      sliceCounter += 1;
+      pendingBatch.push({
+        buffer: dcmBuf,
+        mimeType: 'application/dicom',
+        fileName: `slice_${numStr}.dcm`,
+        sopUid: inst.sopUid,
+        sliceNumber: sliceCounter,
+      });
+      if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
+    }
+  }
+  await flushBatch();
+
+  // 3. Register uploaded study in live Vercel App -> Hostinger MySQL
+  const regRes = await vercelApi('/dicom/bridge/register-study', {
+    method: 'POST',
+    body: {
+      study_uid: studyUid,
+      orthanc_study_id: orthancStudyId,
+      accession_number: mainTags.AccessionNumber || '',
+      patient_id_dicom: patientTags.PatientID || '',
+      patient_name_dicom: patientTags.PatientName || '',
+      study_description: mainTags.StudyDescription || 'Hitachi CT Scan Study',
+      modality,
+      manufacturer,
+      machine_model: machineModel,
+      series_count: seriesIds.length || 1,
+      storage_date: storageDate,
+      folder_rel: folderRel,
+      files: uploadedFiles,
+    },
+  });
+
+  syncedSet.add(orthancStudyId);
+  saveSyncedSet(syncedSet);
+
+  console.log(
+    `[Bridge] SUCCESS: Study ${studyUid} uploaded to Hostinger (${uploadedFiles.length} file(s), bucket ${storageDate}) -> ${regRes.matchStatus}${regRes.matchedOrderId ? ` (${regRes.matchedOrderId})` : ''}.`
+  );
+}
+
+let polling = false;
+const syncedSet = loadSyncedSet();
+
+async function pollLoop() {
+  if (polling) return;
+  polling = true;
+  try {
+    const studyIds = await orthancFetch('/studies');
+    for (const sid of studyIds) {
+      if (syncedSet.has(sid)) continue;
+      try {
+        await syncSingleStudy(sid, syncedSet);
+      } catch (err) {
+        console.error(`[Bridge] Failed to sync study ${sid} (will retry next cycle):`, err.message);
+      }
+    }
+  } catch (err) {
+    console.error(`[Bridge] Orthanc poll error (${ORTHANC_URL}):`, err.message);
+  } finally {
+    polling = false;
+  }
+}
+
+async function start() {
+  console.log('==============================================================');
+  console.log(' Rahat City Scan Center — Direct DICOM -> Hostinger Auto-Bridge');
+  console.log('==============================================================');
+  console.log(` Live Vercel App : ${VERCEL_APP_URL}`);
+  console.log(` Local Orthanc   : ${ORTHANC_URL}`);
+  console.log(` Upload Mode     : PNG Preview=${INCLUDE_PNG_PREVIEW}, Raw .dcm=${INCLUDE_RAW_DICOM}`);
+  console.log(` Poll Interval   : ${POLL_INTERVAL_MS / 1000}s`);
+
+  try {
+    const ping = await vercelApi('/dicom/bridge/ping');
+    console.log(
+      `[Bridge] Connected to live Vercel app! Storage Mode=${ping.storageMode}, Hostinger=${ping.hostingerUrl || 'not configured'}, Date=${ping.today}`
+    );
+    if (ping.storageMode !== 'hostinger') {
+      console.warn('[Bridge] WARNING: Live server is not in STORAGE_MODE=hostinger yet.');
+    }
+  } catch (err) {
+    console.error('[Bridge] Initial Vercel ping failed (will keep retrying):', err.message);
+  }
+
+  await pollLoop();
+  setInterval(pollLoop, POLL_INTERVAL_MS);
+}
+
+start();

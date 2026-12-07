@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import archiver from 'archiver';
@@ -39,6 +40,21 @@ async function getDicomConfigRow() {
   return rows[0] || null;
 }
 
+function isBridgeAuthorized(request) {
+  const cfg = getStorageConfig();
+  const provided = String(request.headers.get('x-bridge-secret') || '').trim();
+  if (!provided) return false;
+  const candidates = [cfg.hostingerSecret, cfg.cronSecret].filter(Boolean);
+  for (const expected of candidates) {
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function GET(request, context) {
   const { slug = [] } = await context.params;
   const { searchParams } = new URL(request.url);
@@ -70,6 +86,22 @@ export async function GET(request, context) {
       console.error('[DICOM] Orthanc status error:', err);
       return NextResponse.json({ message: 'Failed to check Orthanc server status.' }, { status: 500 });
     }
+  }
+
+  // GET /api/dicom/bridge/ping — Clinic Orthanc Auto-Bridge connectivity check
+  if (slug.length === 2 && slug[0] === 'bridge' && slug[1] === 'ping') {
+    if (!isBridgeAuthorized(request)) {
+      return NextResponse.json({ message: 'Invalid or missing x-bridge-secret.' }, { status: 401 });
+    }
+    const cfg = getStorageConfig();
+    return NextResponse.json({
+      ok: true,
+      storageMode: cfg.mode,
+      hostingerConfigured: cfg.hostingerConfigured,
+      hostingerUrl: cfg.hostingerUrl || null,
+      today: getClinicDateString(),
+      timezone: cfg.timezone,
+    });
   }
 
   // GET /api/dicom/storage/mode — Admin & Technician (for direct Hostinger vs local upload)
@@ -572,6 +604,246 @@ export async function PUT(request, context) {
 
 export async function POST(request, context) {
   const { slug = [] } = await context.params;
+
+  // POST /api/dicom/bridge/upload-token — Clinic Orthanc Auto-Bridge (x-bridge-secret)
+  if (slug.length === 2 && slug[0] === 'bridge' && slug[1] === 'upload-token') {
+    if (!isBridgeAuthorized(request)) {
+      return NextResponse.json({ message: 'Invalid or missing x-bridge-secret.' }, { status: 401 });
+    }
+    try {
+      await ensureStorageRetentionSchema();
+      const cfg = getStorageConfig();
+      if (cfg.mode !== 'hostinger') {
+        return NextResponse.json(
+          { message: 'Server is not in STORAGE_MODE=hostinger. Set STORAGE_MODE=hostinger in Vercel Environment Variables.' },
+          { status: 400 }
+        );
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const studyUid = String(body.study_uid || '').trim();
+      const orthancStudyId = String(body.orthanc_study_id || '').trim();
+
+      if (studyUid || orthancStudyId) {
+        const [existing] = await pool.query(
+          `SELECT id, study_uid, match_status, storage_status
+           FROM dicom_studies
+           WHERE (study_uid = ? AND ? <> '') OR (orthanc_study_id = ? AND ? <> '')
+           LIMIT 1`,
+          [studyUid, studyUid, orthancStudyId, orthancStudyId]
+        );
+        if (existing.length > 0) {
+          return NextResponse.json({
+            alreadySynced: true,
+            study: existing[0],
+          });
+        }
+      }
+
+      const storageDate = getClinicDateString();
+      const folderName = `dicom_${Date.now()}_${uuidv4().slice(0, 8)}`;
+      const folderRel = path.posix.join('studies', storageDate, folderName);
+      const uploadUrl = buildHostingerSignedUrl(
+        'upload.php',
+        { action: 'upload', folder: folderRel },
+        1800
+      );
+
+      return NextResponse.json({
+        alreadySynced: false,
+        storageMode: 'hostinger',
+        storageDate,
+        folderRel,
+        uploadUrl,
+        expiresInSeconds: 1800,
+      });
+    } catch (err) {
+      console.error('[DICOM Bridge] Upload token error:', err);
+      return NextResponse.json({ message: err.message || 'Failed to generate bridge upload token.' }, { status: 500 });
+    }
+  }
+
+  // POST /api/dicom/bridge/register-study — Register Hitachi CT study uploaded by Clinic Orthanc Bridge to Hostinger
+  if (slug.length === 2 && slug[0] === 'bridge' && slug[1] === 'register-study') {
+    if (!isBridgeAuthorized(request)) {
+      return NextResponse.json({ message: 'Invalid or missing x-bridge-secret.' }, { status: 401 });
+    }
+    try {
+      await ensureStorageRetentionSchema();
+      const config = await getDicomConfigRow();
+      const body = await request.json().catch(() => ({}));
+      const {
+        study_uid = '',
+        orthanc_study_id = '',
+        accession_number = '',
+        patient_id_dicom = '',
+        patient_name_dicom = '',
+        study_description = 'Hitachi CT Scan Study',
+        modality = 'CT',
+        manufacturer = 'Hitachi',
+        machine_model = '',
+        series_count = 1,
+        storage_date,
+        folder_rel,
+        files = [],
+      } = body;
+
+      if (!folder_rel || !Array.isArray(files) || files.length === 0) {
+        return NextResponse.json({ message: 'folder_rel and uploaded files[] metadata are required.' }, { status: 400 });
+      }
+
+      const finalStudyUid =
+        String(study_uid || '').trim() ||
+        `1.2.392.200036.9125.${Date.now()}.${Math.floor(1000 + Math.random() * 9000)}`;
+      const cleanOrthancId = String(orthanc_study_id || '').trim() || null;
+
+      // Deduplicate if already registered
+      const [dup] = await pool.query(
+        `SELECT id, study_uid, match_status FROM dicom_studies
+         WHERE study_uid = ? OR (orthanc_study_id IS NOT NULL AND orthanc_study_id = ?)
+         LIMIT 1`,
+        [finalStudyUid, cleanOrthancId || '']
+      );
+      if (dup.length > 0) {
+        return NextResponse.json({ alreadySynced: true, study: dup[0] });
+      }
+
+      const storageDate = /^\d{4}-\d{2}-\d{2}$/.test(String(storage_date || ''))
+        ? String(storage_date)
+        : getClinicDateString();
+
+      // Auto-match priority: 1) Accession / Order ID, 2) Patient ID, 3) Patient Name (last 7 days)
+      let matchedOrder = null;
+      const cleanAcc = String(accession_number || '').trim();
+      const cleanPid = String(patient_id_dicom || '').trim();
+      const cleanName = String(patient_name_dicom || '').replace(/\^+/g, ' ').replace(/\s+/g, ' ').trim();
+
+      if (cleanAcc) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE po.accession_number = ? OR po.order_id = ?
+           ORDER BY po.id DESC LIMIT 1`,
+          [cleanAcc, cleanAcc]
+        );
+        matchedOrder = found || null;
+      }
+      if (!matchedOrder && cleanPid) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE p.patient_id = ?
+           ORDER BY po.id DESC LIMIT 1`,
+          [cleanPid]
+        );
+        matchedOrder = found || null;
+      }
+      if (!matchedOrder && cleanName) {
+        const [[found]] = await pool.query(
+          `SELECT po.id, po.order_id, po.accession_number, po.patient_db_id, po.test_title_snapshot, p.patient_id, p.full_name
+           FROM patient_orders po JOIN patients p ON p.id = po.patient_db_id
+           WHERE LOWER(TRIM(p.full_name)) = LOWER(?) AND po.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+           ORDER BY po.id DESC LIMIT 1`,
+          [cleanName]
+        );
+        matchedOrder = found || null;
+      }
+
+      const matchStatus = matchedOrder ? 'Matched' : 'Unmatched';
+
+      const [studyRes] = await pool.query(
+        `INSERT INTO dicom_studies
+          (study_uid, orthanc_study_id, accession_number, patient_db_id, order_db_id,
+           patient_id_dicom, patient_name_dicom, study_description, modality,
+           manufacturer, machine_model, study_date, series_count, instance_count,
+           storage_path, storage_date, storage_provider, storage_status,
+           source_type, match_status, verification_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, 'hostinger', 'Active', 'Orthanc DICOM', ?, 'Pending')`,
+        [
+          finalStudyUid,
+          cleanOrthancId,
+          matchedOrder?.accession_number || cleanAcc || null,
+          matchedOrder?.patient_db_id || null,
+          matchedOrder?.id || null,
+          matchedOrder?.patient_id || cleanPid || null,
+          matchedOrder?.full_name || cleanName || null,
+          matchedOrder?.test_title_snapshot || String(study_description || 'Hitachi CT Scan Study').trim(),
+          String(modality || 'CT').trim().slice(0, 20),
+          String(manufacturer || 'Hitachi').trim().slice(0, 100),
+          String(machine_model || config?.machine_model || 'Hitachi CT').trim().slice(0, 120),
+          Number(series_count || 1),
+          files.length,
+          String(folder_rel),
+          storageDate,
+          matchStatus,
+        ]
+      );
+
+      const studyDbId = studyRes.insertId;
+      for (let i = 0; i < files.length; i += 1) {
+        const f = files[i];
+        await pool.query(
+          `INSERT INTO dicom_study_files
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            studyDbId,
+            String(f.file_name || `slice_${i + 1}.dcm`),
+            String(f.original_name || f.file_name || `slice_${i + 1}.dcm`),
+            String(f.file_path),
+            String(f.mime_type || 'application/octet-stream'),
+            Number(f.file_size || 0),
+            String(f.sop_instance_uid || `${finalStudyUid}.${i + 1}`).slice(0, 128),
+            Number(f.slice_number || i + 1),
+          ]
+        );
+      }
+
+      if (matchedOrder) {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           WHERE id = ?`,
+          [matchedOrder.id]
+        );
+      }
+
+      if (config) {
+        await pool.query(
+          `UPDATE dicom_config
+           SET last_successful_study_reception = NOW(), connection_status = 'Connected'
+           WHERE id = ?`,
+          [config.id]
+        );
+      }
+
+      await logDicomEvent({
+        level: matchedOrder ? 'INFO' : 'WARN',
+        eventType: 'ORTHANC_BRIDGE_UPLOAD',
+        message: `Auto-uploaded Hitachi CT study via Clinic Orthanc Bridge (${files.length} file(s), bucket ${storageDate}) — ${matchStatus}${matchedOrder ? ` to ${matchedOrder.order_id}` : ''}.`,
+        studyUid: finalStudyUid,
+      });
+
+      const autoCleanup = await maybeAutoRunDailyCleanup(null);
+      const [[createdStudy]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyDbId]);
+
+      return NextResponse.json(
+        {
+          ok: true,
+          alreadySynced: false,
+          matchStatus,
+          matchedOrderId: matchedOrder?.order_id || null,
+          study: createdStudy,
+          autoCleanup,
+        },
+        { status: 201 }
+      );
+    } catch (err) {
+      console.error('[DICOM Bridge] Register study error:', err);
+      return NextResponse.json({ message: 'Failed to register bridge study.' }, { status: 500 });
+    }
+  }
 
   // POST /api/dicom/storage/cleanup — Admin OR Hostinger Cron Job (x-cron-secret header)
   if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'cleanup') {
