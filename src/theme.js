@@ -2,8 +2,8 @@
 
 import { createTheme, responsiveFontSizes } from '@mui/material/styles';
 
-const headingFont = 'var(--font-jakarta), "Plus Jakarta Sans", var(--font-inter), "Inter", sans-serif';
-const bodyFont = 'var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+const headingFont = '"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+const bodyFont = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
 let theme = createTheme({
   palette: {
