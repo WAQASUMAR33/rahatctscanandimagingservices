@@ -12,13 +12,20 @@ async function initDatabase() {
   const dbName = process.env.DB_NAME || 'rahat_city_scan_center';
 
   const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(host.toLowerCase());
-  console.log(`[DB Init] Connecting to MySQL at ${host}:${port} as ${user} (db: ${dbName})...`);
+  const useSsl =
+    String(process.env.DB_SSL || '').toLowerCase() === 'true' ||
+    host.includes('aivencloud.com') ||
+    host.includes('tidbcloud.com') ||
+    host.includes('psdb.cloud');
+
+  console.log(`[DB Init] Connecting to MySQL at ${host}:${port} as ${user} (db: ${dbName}, ssl: ${useSsl})...`);
   const connection = await mysql.createConnection({
     host,
     port,
     user,
     password,
     ...(isLocal ? {} : { database: dbName }),
+    ...(useSsl ? { ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: false } } : {}),
     connectTimeout: 20000,
     multipleStatements: true,
   });
