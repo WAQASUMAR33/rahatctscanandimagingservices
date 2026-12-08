@@ -36,6 +36,7 @@ import LocalHospitalIcon from '@mui/icons-material/LocalHospital';
 import SearchIcon from '@mui/icons-material/Search';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useAuth } from '@/context/AuthContext';
+import { useBranding } from '@/context/BrandingContext';
 import { ROLE_NAVIGATION } from '@/config/navigation';
 
 const DRAWER_WIDTH_EXPANDED = 268;
@@ -51,6 +52,9 @@ const ROLE_ACCENTS = {
 
 export default function Layout({ children }) {
   const { user, logout } = useAuth();
+  const { branding } = useBranding();
+  const hospitalName = branding?.hospital_name || 'Rahat CT Scan & Imaging Services';
+  const tagline = branding?.tagline || 'Hitachi CT Imaging Suite';
   const pathname = usePathname();
   const router = useRouter();
   const theme = useTheme();
@@ -184,15 +188,24 @@ export default function Layout({ children }) {
               flexShrink: 0,
             }}
           >
-            <LocalHospitalIcon sx={{ fontSize: 22, color: '#5eead4' }} />
+            {branding?.logo_url ? (
+              <Box
+                component="img"
+                src={branding.logo_url}
+                alt={hospitalName}
+                sx={{ width: 28, height: 28, objectFit: 'contain' }}
+              />
+            ) : (
+              <LocalHospitalIcon sx={{ fontSize: 22, color: '#5eead4' }} />
+            )}
           </Box>
           {!isCompact && (
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="subtitle1" noWrap sx={{ lineHeight: 1.18, fontWeight: 800, color: '#ffffff', letterSpacing: '-0.01em' }}>
-                Rahat City Scan
+                {hospitalName}
               </Typography>
               <Typography variant="caption" noWrap sx={{ color: 'rgba(148, 226, 213, 0.8)', display: 'block', fontSize: '0.7rem' }}>
-                Hitachi CT Imaging Suite
+                {tagline}
               </Typography>
             </Box>
           )}
@@ -440,10 +453,10 @@ export default function Layout({ children }) {
                 noWrap
                 sx={{ color: 'text.primary', fontWeight: 700, fontSize: { xs: '0.94rem', sm: '1.02rem' }, lineHeight: 1.2 }}
               >
-                {activeNav?.label || 'Rahat City Scan Center'}
+                {activeNav?.label || hospitalName}
               </Typography>
               <Typography variant="caption" color="text.secondary" noWrap sx={{ display: { xs: 'none', sm: 'block' }, fontSize: '0.72rem' }}>
-                Rahat City Scan Center {nowStr ? `· ${nowStr}` : ''}
+                {hospitalName} {nowStr ? `· ${nowStr}` : ''}
               </Typography>
             </Box>
             <Chip

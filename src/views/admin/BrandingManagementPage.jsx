@@ -27,6 +27,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import PrintableReceipt from '@/components/PrintableReceipt';
+import { useBranding } from '@/context/BrandingContext';
 
 const SAMPLE_PREVIEW_ORDER = {
   receipt_number: 'RCP-2026-0105',
@@ -54,6 +55,7 @@ const SAMPLE_PREVIEW_ORDER = {
 };
 
 export default function BrandingManagementPage() {
+  const { setBranding: setGlobalBranding } = useBranding();
   const [unlocked, setUnlocked] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [verifiedPassword, setVerifiedPassword] = useState('');
@@ -100,6 +102,7 @@ export default function BrandingManagementPage() {
         branding_password: verifiedPassword,
       });
       setBranding(res.data.branding);
+      setGlobalBranding(res.data.branding);
       setSnackbar({ open: true, message: res.data.message, severity: 'success' });
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to save branding.', severity: 'error' });
@@ -120,6 +123,7 @@ export default function BrandingManagementPage() {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setBranding(res.data.branding);
+      setGlobalBranding(res.data.branding);
       setSnackbar({ open: true, message: res.data.message, severity: 'success' });
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Logo upload failed.', severity: 'error' });
@@ -136,6 +140,7 @@ export default function BrandingManagementPage() {
         headers: { 'x-branding-password': verifiedPassword },
       });
       setBranding(res.data.branding);
+      setGlobalBranding(res.data.branding);
       setSnackbar({ open: true, message: res.data.message, severity: 'success' });
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to remove logo.', severity: 'error' });

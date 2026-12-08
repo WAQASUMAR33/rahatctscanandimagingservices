@@ -13,7 +13,7 @@ const BRANDING_PASSWORD = 'DildilPakistan786@786@waqas';
 const BRANDING_DIR = path.resolve(process.cwd(), 'uploads', 'branding');
 
 const DEFAULT_BRANDING = {
-  hospital_name: 'Rahat City Scan Center',
+  hospital_name: 'Rahat CT Scan & Imaging Services',
   tagline: 'Precision CT Imaging & Diagnostic Excellence',
   phone_primary: '+92-300-5550100',
   phone_secondary: '',
@@ -48,9 +48,26 @@ function verifyBrandingPassword(candidate) {
   return crypto.timingSafeEqual(a, b);
 }
 
+let settingValueWidened = false;
+async function ensureBrandingLogoColumn() {
+  if (settingValueWidened) return;
+  try {
+    const [cols] = await pool.query("SHOW COLUMNS FROM `system_settings` LIKE 'setting_value'");
+    const colType = String(cols[0]?.Type || '').toLowerCase();
+    if (!colType.includes('mediumtext') && !colType.includes('longtext')) {
+      await pool.query('ALTER TABLE `system_settings` MODIFY COLUMN `setting_value` MEDIUMTEXT NULL');
+    }
+    settingValueWidened = true;
+  } catch (err) {
+    console.warn('[Branding] Column check warning:', err.message);
+  }
+}
+
 async function loadBrandingFromDb() {
   const dbKeys = [
     ...BRANDING_KEYS.map((k) => `branding_${k}`),
+    'branding_logo_mime',
+    'branding_logo_data',
     'center_name',
     'center_address',
     'center_phone',
@@ -77,15 +94,15 @@ async function loadBrandingFromDb() {
     logo_file: map.branding_logo_file || '',
   };
 
-  let logoExists = false;
-  if (branding.logo_file) {
+  let logoExists = Boolean(map.branding_logo_data);
+  if (!logoExists && branding.logo_file) {
     const full = path.resolve(BRANDING_DIR, path.basename(branding.logo_file));
     logoExists = full.startsWith(BRANDING_DIR) && fs.existsSync(full);
   }
 
   return {
     ...branding,
-    logo_url: logoExists ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_file)}` : '',
+    logo_url: logoExists ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_file || 'db')}` : '',
   };
 }
 
@@ -101,13 +118,27 @@ async function upsertSetting(key, value, description, userId) {
 export async function GET(request, context) {
   const { slug = [] } = await context.params;
 
-  // GET /api/branding/logo — serves the uploaded hospital logo image
+  // GET /api/branding/logo — serves the uploaded hospital logo image (DB first for Vercel, disk fallback for local)
   if (slug.length === 1 && slug[0] === 'logo') {
     try {
-      const [[row]] = await pool.query(
-        "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
+      const [rows] = await pool.query(
+        "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('branding_logo_file', 'branding_logo_data', 'branding_logo_mime')"
       );
-      const fileName = row?.setting_value ? path.basename(row.setting_value) : '';
+      const map = Object.fromEntries(rows.map((r) => [r.setting_key, r.setting_value]));
+
+      if (map.branding_logo_data) {
+        const buf = Buffer.from(map.branding_logo_data, 'base64');
+        return new NextResponse(buf, {
+          status: 200,
+          headers: {
+            'Content-Type': map.branding_logo_mime || 'image/png',
+            'Content-Length': String(buf.length),
+            'Cache-Control': 'public, max-age=60',
+          },
+        });
+      }
+
+      const fileName = map.branding_logo_file ? path.basename(map.branding_logo_file) : '';
       if (!fileName) {
         return NextResponse.json({ message: 'No logo uploaded.' }, { status: 404 });
       }
@@ -139,10 +170,8 @@ export async function GET(request, context) {
     }
   }
 
-  // GET /api/branding — readable by any authenticated role for receipts & reports
+  // GET /api/branding — public hospital identity (name, tagline, logo, contact info) for Login, Layout, Receipts & Reports
   if (slug.length === 0) {
-    const auth = await requireAuth(request);
-    if (auth.error) return auth.error;
     try {
       const branding = await loadBrandingFromDb();
       return NextResponse.json({ branding });
@@ -211,32 +240,28 @@ export async function POST(request, context) {
       }
 
       const buf = Buffer.from(await file.arrayBuffer());
-      if (buf.length > 5 * 1024 * 1024) {
-        return NextResponse.json({ message: 'Logo image must be smaller than 5 MB.' }, { status: 400 });
+      if (buf.length > 3 * 1024 * 1024) {
+        return NextResponse.json({ message: 'Logo image must be smaller than 3 MB.' }, { status: 400 });
       }
 
-      fs.mkdirSync(BRANDING_DIR, { recursive: true });
       const origExt = path.extname(file.name || '').toLowerCase() || '.png';
       const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif'].includes(origExt) ? origExt : '.png';
       const fileName = `hospital_logo_${Date.now()}${safeExt}`;
-      fs.writeFileSync(path.join(BRANDING_DIR, fileName), buf);
+      const mimeType = file.type || 'image/png';
 
-      // Clean up previous logo file if any
-      const [[prev]] = await pool.query(
-        "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
-      );
-      if (prev?.setting_value) {
-        const oldPath = path.resolve(BRANDING_DIR, path.basename(prev.setting_value));
-        if (oldPath.startsWith(BRANDING_DIR) && fs.existsSync(oldPath)) {
-          try {
-            fs.unlinkSync(oldPath);
-          } catch {
-            // ignore cleanup failure
-          }
-        }
-      }
-
+      // Persist logo in MySQL so it works permanently on Vercel serverless & local environments
+      await ensureBrandingLogoColumn();
       await upsertSetting('branding_logo_file', fileName, 'Uploaded hospital/center logo filename', auth.user.id);
+      await upsertSetting('branding_logo_mime', mimeType, 'Uploaded hospital/center logo MIME type', auth.user.id);
+      await upsertSetting('branding_logo_data', buf.toString('base64'), 'Uploaded hospital/center logo image data', auth.user.id);
+
+      // Best-effort local disk copy for local dev (ignored on read-only Vercel filesystem)
+      try {
+        fs.mkdirSync(BRANDING_DIR, { recursive: true });
+        fs.writeFileSync(path.join(BRANDING_DIR, fileName), buf);
+      } catch {
+        // serverless read-only filesystem — DB copy is authoritative
+      }
       await logActivity({
         request,
         user: auth.user,
@@ -333,13 +358,19 @@ export async function DELETE(request, context) {
     const [[prev]] = await pool.query(
       "SELECT setting_value FROM system_settings WHERE setting_key = 'branding_logo_file' LIMIT 1"
     );
-    if (prev?.setting_value) {
-      const oldPath = path.resolve(BRANDING_DIR, path.basename(prev.setting_value));
-      if (oldPath.startsWith(BRANDING_DIR) && fs.existsSync(oldPath)) {
-        fs.unlinkSync(oldPath);
+    try {
+      if (prev?.setting_value) {
+        const oldPath = path.resolve(BRANDING_DIR, path.basename(prev.setting_value));
+        if (oldPath.startsWith(BRANDING_DIR) && fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
       }
+    } catch {
+      // ignore on read-only serverless fs
     }
     await upsertSetting('branding_logo_file', '', 'Uploaded hospital/center logo filename', auth.user.id);
+    await upsertSetting('branding_logo_mime', '', 'Uploaded hospital/center logo MIME type', auth.user.id);
+    await upsertSetting('branding_logo_data', '', 'Uploaded hospital/center logo image data', auth.user.id);
     await logActivity({
       request,
       user: auth.user,

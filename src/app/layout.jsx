@@ -18,8 +18,8 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata = {
-  title: 'Rahat City Scan Center — Diagnostic Imaging & Radiology Management',
-  description: 'Rahat City Scan Center — Diagnostic Imaging, Hitachi CT DICOM & Radiology Portal',
+  title: 'Rahat CT Scan & Imaging Services — Diagnostic Imaging & Radiology Management',
+  description: 'Rahat CT Scan & Imaging Services — Diagnostic Imaging, Hitachi CT DICOM & Radiology Portal',
 };
 
 export const viewport = {

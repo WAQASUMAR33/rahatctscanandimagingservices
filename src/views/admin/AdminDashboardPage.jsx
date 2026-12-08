@@ -29,10 +29,12 @@ import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
+import { useBranding } from '@/context/BrandingContext';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
 export default function AdminDashboardPage() {
   const router = useRouter();
+  const { branding } = useBranding();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -76,7 +78,7 @@ export default function AdminDashboardPage() {
     <Box>
       <PageHeader
         title="Admin Command Dashboard"
-        subtitle="Complete operational oversight for Rahat City Scan Center"
+        subtitle={`Complete operational oversight for ${branding?.hospital_name || 'Rahat CT Scan & Imaging Services'}`}
         actions={
           <>
             <Button variant="outlined" onClick={() => router.push('/admin/tests')}>

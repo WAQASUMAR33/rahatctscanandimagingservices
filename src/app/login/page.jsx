@@ -26,6 +26,7 @@ import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useAuth, getRoleHomePath } from '@/context/AuthContext';
+import { useBranding } from '@/context/BrandingContext';
 
 const DEMO_ACCOUNTS = [
   { role: 'Admin', username: 'admin', pass: 'Admin@123', color: '#0b5574', bg: '#ecfeff' },
@@ -55,7 +56,10 @@ const HIGHLIGHTS = [
 
 export default function LoginPage() {
   const { login } = useAuth();
+  const { branding } = useBranding();
   const router = useRouter();
+  const hospitalName = branding?.hospital_name || 'Rahat CT Scan & Imaging Services';
+  const tagline = branding?.tagline || 'Diagnostic Imaging & Radiology Suite';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -140,14 +144,23 @@ export default function LoginPage() {
                   boxShadow: '0 8px 24px rgba(13, 148, 136, 0.3)',
                 }}
               >
-                <LocalHospitalIcon sx={{ fontSize: 28, color: '#5eead4' }} />
+                {branding?.logo_url ? (
+                  <Box
+                    component="img"
+                    src={branding.logo_url}
+                    alt={hospitalName}
+                    sx={{ width: 38, height: 38, objectFit: 'contain' }}
+                  />
+                ) : (
+                  <LocalHospitalIcon sx={{ fontSize: 28, color: '#5eead4' }} />
+                )}
               </Box>
               <Box>
                 <Typography variant="subtitle1" sx={{ fontWeight: 800, color: '#ffffff', lineHeight: 1.2 }}>
-                  Rahat City Scan Center
+                  {hospitalName}
                 </Typography>
                 <Typography variant="caption" sx={{ color: 'rgba(153, 246, 228, 0.85)', fontWeight: 600 }}>
-                  Diagnostic Imaging &amp; Radiology Suite
+                  {tagline}
                 </Typography>
               </Box>
             </Stack>
@@ -235,13 +248,22 @@ export default function LoginPage() {
                     mb: 1.5,
                   }}
                 >
-                  <LocalHospitalIcon sx={{ fontSize: 36 }} />
+                  {branding?.logo_url ? (
+                    <Box
+                      component="img"
+                      src={branding.logo_url}
+                      alt={hospitalName}
+                      sx={{ height: 42, maxWidth: 120, objectFit: 'contain' }}
+                    />
+                  ) : (
+                    <LocalHospitalIcon sx={{ fontSize: 36 }} />
+                  )}
                 </Box>
                 <Typography variant="h5" fontWeight={800} color="primary.dark">
                   Welcome Back
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4 }}>
-                  Sign in to Rahat City Scan Center Portal
+                  Sign in to {hospitalName} Portal
                 </Typography>
               </Box>
 

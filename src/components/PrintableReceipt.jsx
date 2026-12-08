@@ -20,7 +20,7 @@ import { formatCurrency, formatDateTime } from '@/utils/format';
  * Pulls hospital branding header/footer dynamically from the database branding record.
  */
 export default function PrintableReceipt({ branding = {}, order = {} }) {
-  const hospitalName = branding.hospital_name || 'Rahat City Scan Center';
+  const hospitalName = branding.hospital_name || 'Rahat CT Scan & Imaging Services';
   const phones = [branding.phone_primary, branding.phone_secondary].filter(Boolean).join('  |  ');
   const contactLine = [branding.email, branding.website].filter(Boolean).join('  |  ');
 

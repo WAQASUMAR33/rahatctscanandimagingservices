@@ -769,7 +769,7 @@ export function DoctorTestReportsPage() {
                 )}
                 <Box>
                   <Typography variant="h6" fontWeight={800} sx={{ color: '#07364a' }}>
-                    {branding.hospital_name || 'Rahat City Scan Center'}
+                    {branding.hospital_name || 'Rahat CT Scan & Imaging Services'}
                   </Typography>
                   {branding.tagline && (
                     <Typography variant="body2" color="secondary.main" fontWeight={600}>
