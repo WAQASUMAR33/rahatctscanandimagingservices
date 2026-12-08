@@ -12,6 +12,7 @@ async function initDatabase() {
   const dbName = process.env.DB_NAME || 'rahat_city_scan_center';
 
   const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(host.toLowerCase());
+  const canCreateDb = isLocal || host.includes('tidbcloud.com');
   const useSsl =
     String(process.env.DB_SSL || '').toLowerCase() === 'true' ||
     host.includes('aivencloud.com') ||
@@ -24,7 +25,7 @@ async function initDatabase() {
     port,
     user,
     password,
-    ...(isLocal ? {} : { database: dbName }),
+    ...(canCreateDb ? {} : { database: dbName }),
     ...(useSsl ? { ssl: { minVersion: 'TLSv1.2', rejectUnauthorized: false } } : {}),
     connectTimeout: 20000,
     multipleStatements: true,
@@ -33,7 +34,7 @@ async function initDatabase() {
   try {
     const schemaPath = path.join(__dirname, 'schema.sql');
     let schemaSql = fs.readFileSync(schemaPath, 'utf8');
-    if (isLocal) {
+    if (canCreateDb) {
       if (dbName !== 'rahat_city_scan_center') {
         schemaSql = schemaSql.replaceAll('rahat_city_scan_center', dbName);
       }
