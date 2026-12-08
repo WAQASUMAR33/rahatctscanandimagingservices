@@ -54,6 +54,8 @@ import SearchableMultiSelect from '@/components/SearchableMultiSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
+import RichTextDisplay from '@/components/RichTextDisplay';
+import { stripHtmlToText } from '@/lib/utils/richText';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
@@ -147,12 +149,12 @@ export function ReceptionDashboardPage() {
                         </TableCell>
                         <TableCell>{o.full_name} ({o.patient_id})</TableCell>
                         <TableCell>
-                      <OrderedTestsList
-                        orderedTests={o.ordered_tests}
-                        fallbackTitle={o.test_title_snapshot}
-                        showFees
-                      />
-                    </TableCell>
+                          <OrderedTestsList
+                            orderedTests={o.ordered_tests}
+                            fallbackTitle={o.test_title_snapshot}
+                            showFees
+                          />
+                        </TableCell>
                         <TableCell align="right">{formatCurrency(o.net_fee)}</TableCell>
                         <TableCell><StatusChip status={o.scan_status} /></TableCell>
                         <TableCell>{formatDateTime(o.created_at)}</TableCell>
@@ -1396,35 +1398,35 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
             selectFilters={
               mode === 'pending'
                 ? [
-                    {
-                      key: 'scan_status',
-                      label: 'Scan Status',
-                      value: statusFilter,
-                      onChange: setStatusFilter,
-                      options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
-                    },
-                  ]
+                  {
+                    key: 'scan_status',
+                    label: 'Scan Status',
+                    value: statusFilter,
+                    onChange: setStatusFilter,
+                    options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+                  },
+                ]
                 : [
-                    {
-                      key: 'effective_status',
-                      label: 'Report Status',
-                      value: statusFilter,
-                      onChange: setStatusFilter,
-                      options: [
-                        { value: 'All', label: 'All Statuses' },
-                        { value: 'Draft', label: 'Draft' },
-                        { value: 'Finalized', label: 'Finalized' },
-                        { value: 'Collected', label: 'Collected' },
-                      ],
-                    },
-                    {
-                      key: 'radiologist_name',
-                      label: 'Radiologist',
-                      value: radiologistFilter,
-                      onChange: setRadiologistFilter,
-                      options: buildUniqueOptions(reports, 'radiologist_name', 'All Radiologists'),
-                    },
-                  ]
+                  {
+                    key: 'effective_status',
+                    label: 'Report Status',
+                    value: statusFilter,
+                    onChange: setStatusFilter,
+                    options: [
+                      { value: 'All', label: 'All Statuses' },
+                      { value: 'Draft', label: 'Draft' },
+                      { value: 'Finalized', label: 'Finalized' },
+                      { value: 'Collected', label: 'Collected' },
+                    ],
+                  },
+                  {
+                    key: 'radiologist_name',
+                    label: 'Radiologist',
+                    value: radiologistFilter,
+                    onChange: setRadiologistFilter,
+                    options: buildUniqueOptions(reports, 'radiologist_name', 'All Radiologists'),
+                  },
+                ]
             }
             dateFrom={dateFrom}
             dateTo={dateTo}
@@ -1534,14 +1536,20 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
                 </Box>
               </Box>
               <Divider sx={{ my: 1.5 }} />
-              <Typography variant="subtitle2">Clinical Indication</Typography>
-              <Typography variant="body2" paragraph>{viewReport.clinical_indication || '—'}</Typography>
-              <Typography variant="subtitle2">Technique (Hitachi CT)</Typography>
-              <Typography variant="body2" paragraph>{viewReport.technique || '—'}</Typography>
-              <Typography variant="subtitle2">Findings</Typography>
-              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }} paragraph>{viewReport.findings || '—'}</Typography>
-              <Typography variant="subtitle2">Impression</Typography>
-              <Typography variant="body2" fontWeight={700} paragraph>{viewReport.impression || '—'}</Typography>
+              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Clinical Indication</Typography>
+              <RichTextDisplay content={viewReport.clinical_indication} />
+              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Technique (Hitachi CT)</Typography>
+              <RichTextDisplay content={viewReport.technique} />
+              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Findings</Typography>
+              <RichTextDisplay content={viewReport.findings} />
+              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Impression</Typography>
+              <RichTextDisplay content={viewReport.impression} bold />
+              {stripHtmlToText(viewReport.recommendations) && (
+                <>
+                  <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Recommendations</Typography>
+                  <RichTextDisplay content={viewReport.recommendations} />
+                </>
+              )}
               <Typography variant="caption" color="text.secondary">Signed by: <strong>{viewReport.radiologist_name}</strong> · {formatDateTime(viewReport.finalized_at)}</Typography>
             </Box>
           )}

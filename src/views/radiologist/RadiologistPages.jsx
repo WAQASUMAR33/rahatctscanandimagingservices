@@ -25,7 +25,6 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -45,6 +44,8 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
+import RichTextEditor from '@/components/RichTextEditor';
+import { CT_FINDINGS_TEMPLATES, stripHtmlToText } from '@/lib/utils/richText';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
 export function RadiologistDashboardPage() {
@@ -500,6 +501,15 @@ export function ReportEditorPage() {
 
   const handleSave = async (status) => {
     if (!selectedOrderId) return;
+    if (status === 'Finalized' && (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression))) {
+      setConfirmFinalize(false);
+      setSnackbar({
+        open: true,
+        message: 'Radiological Findings and Impression are required before finalizing the report.',
+        severity: 'warning',
+      });
+      return;
+    }
     setSaving(true);
     try {
       const res = await api.post('/reports/save', {
@@ -556,16 +566,92 @@ export function ReportEditorPage() {
               )}
             </Grid>
             {isLocked && <Grid size={{ xs: 12 }}><Alert severity="success">Report <strong>{existingReport.report_id}</strong> is finalized and locked.</Alert></Grid>}
-            <Grid size={{ xs: 12 }}><TextField fullWidth disabled={isLocked} label="Clinical Indication" value={form.clinical_indication} onChange={(e) => setForm({ ...form, clinical_indication: e.target.value })} /></Grid>
-            <Grid size={{ xs: 12 }}><TextField fullWidth disabled={isLocked} label="Imaging Technique (Hitachi CT)" value={form.technique} onChange={(e) => setForm({ ...form, technique: e.target.value })} /></Grid>
-            <Grid size={{ xs: 12 }}><TextField fullWidth required disabled={isLocked} multiline rows={6} label="Radiological Findings" value={form.findings} onChange={(e) => setForm({ ...form, findings: e.target.value })} /></Grid>
-            <Grid size={{ xs: 12 }}><TextField fullWidth required disabled={isLocked} multiline rows={3} label="Impression / Conclusion" value={form.impression} onChange={(e) => setForm({ ...form, impression: e.target.value })} /></Grid>
-            <Grid size={{ xs: 12 }}><TextField fullWidth disabled={isLocked} multiline rows={2} label="Recommendations" value={form.recommendations} onChange={(e) => setForm({ ...form, recommendations: e.target.value })} /></Grid>
+            <Grid size={{ xs: 12 }}>
+              <RichTextEditor
+                key={`${selectedOrderId}-indication`}
+                compact
+                minHeight={72}
+                disabled={isLocked}
+                label="Clinical Indication"
+                placeholder="Enter clinical history, symptoms, or reason for scan..."
+                value={form.clinical_indication}
+                onChange={(val) => setForm((prev) => ({ ...prev, clinical_indication: val }))}
+              />
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <RichTextEditor
+                key={`${selectedOrderId}-technique`}
+                compact
+                minHeight={72}
+                disabled={isLocked}
+                label="Imaging Technique (Hitachi CT)"
+                placeholder="Enter CT acquisition protocol, contrast details, and reconstructions..."
+                value={form.technique}
+                onChange={(val) => setForm((prev) => ({ ...prev, technique: val }))}
+              />
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <RichTextEditor
+                key={`${selectedOrderId}-findings`}
+                required
+                minHeight={230}
+                disabled={isLocked}
+                label="Radiological Findings"
+                helperText="Use headings, bullet points, bold highlights, or insert a CT template"
+                placeholder="Document detailed anatomical findings, measurements, and observations..."
+                templates={CT_FINDINGS_TEMPLATES}
+                value={form.findings}
+                onChange={(val) => setForm((prev) => ({ ...prev, findings: val }))}
+              />
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <RichTextEditor
+                key={`${selectedOrderId}-impression`}
+                required
+                minHeight={125}
+                disabled={isLocked}
+                label="Impression / Conclusion"
+                helperText="Summarize key diagnostic conclusions clearly"
+                placeholder="Enter numbered or bulleted final diagnostic impression..."
+                value={form.impression}
+                onChange={(val) => setForm((prev) => ({ ...prev, impression: val }))}
+              />
+            </Grid>
+            <Grid size={{ xs: 12 }}>
+              <RichTextEditor
+                key={`${selectedOrderId}-recommendations`}
+                compact
+                minHeight={85}
+                disabled={isLocked}
+                label="Recommendations"
+                placeholder="Optional follow-up imaging, clinical correlation, or specialist referral notes..."
+                value={form.recommendations}
+                onChange={(val) => setForm((prev) => ({ ...prev, recommendations: val }))}
+              />
+            </Grid>
             {!isLocked && (
               <Grid size={{ xs: 12 }}>
                 <Stack direction="row" spacing={2}>
                   <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
-                  <Button variant="contained" color="success" startIcon={<CheckCircleIcon />} disabled={saving || !selectedOrderId} onClick={() => setConfirmFinalize(true)}>Finalize &amp; Release Report</Button>
+                  <Button
+                    variant="contained"
+                    color="success"
+                    startIcon={<CheckCircleIcon />}
+                    disabled={saving || !selectedOrderId}
+                    onClick={() => {
+                      if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                        setSnackbar({
+                          open: true,
+                          message: 'Radiological Findings and Impression are required before finalizing the report.',
+                          severity: 'warning',
+                        });
+                        return;
+                      }
+                      setConfirmFinalize(true);
+                    }}
+                  >
+                    Finalize &amp; Release Report
+                  </Button>
                 </Stack>
               </Grid>
             )}
@@ -669,7 +755,7 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
                         compact
                       />
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 260 }}><Typography variant="caption" noWrap display="block">{r.impression || '—'}</Typography></TableCell>
+                    <TableCell sx={{ maxWidth: 260 }}><Typography variant="caption" noWrap display="block">{stripHtmlToText(r.impression) || '—'}</Typography></TableCell>
                     <TableCell><StatusChip status={r.status} /></TableCell>
                     <TableCell>{formatDateTime(r.updated_at)}</TableCell>
                     <TableCell align="right"><Button size="small" variant={r.status === 'Draft' ? 'contained' : 'outlined'} onClick={() => router.push(`/radiologist/report-editor?orderId=${r.order_db_id}`)}>{r.status === 'Draft' ? 'Continue' : 'View'}</Button></TableCell>

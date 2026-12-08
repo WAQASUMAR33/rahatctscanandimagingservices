@@ -4,6 +4,14 @@ import { requireAuth } from '@/lib/auth/serverAuth';
 import { generateReportId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
+import { isRichHtml, sanitizeRichHtml, stripHtmlToText } from '@/lib/utils/richText';
+
+function cleanReportField(value = '') {
+  const str = String(value ?? '').trim();
+  if (!str) return '';
+  if (!isRichHtml(str)) return str;
+  return stripHtmlToText(str) ? sanitizeRichHtml(str) : '';
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -127,7 +135,13 @@ export async function POST(request, context) {
       if (!['Draft', 'Finalized'].includes(status)) {
         return NextResponse.json({ message: 'Report status must be Draft or Finalized.' }, { status: 400 });
       }
-      if (status === 'Finalized' && (!String(findings).trim() || !String(impression).trim())) {
+      const cleanIndication = cleanReportField(clinical_indication);
+      const cleanTechnique = cleanReportField(technique);
+      const cleanFindings = cleanReportField(findings);
+      const cleanImpression = cleanReportField(impression);
+      const cleanRecommendations = cleanReportField(recommendations);
+
+      if (status === 'Finalized' && (!stripHtmlToText(cleanFindings) || !stripHtmlToText(cleanImpression))) {
         return NextResponse.json(
           { message: 'Findings and Impression are required before finalizing a medical report.' },
           { status: 400 }
@@ -163,11 +177,11 @@ export async function POST(request, context) {
           [
             resolvedStudyId,
             auth.user.id,
-            String(clinical_indication).trim(),
-            String(technique).trim(),
-            String(findings).trim(),
-            String(impression).trim(),
-            String(recommendations).trim(),
+            cleanIndication,
+            cleanTechnique,
+            cleanFindings,
+            cleanImpression,
+            cleanRecommendations,
             status,
             status,
             existing.id,
@@ -187,11 +201,11 @@ export async function POST(request, context) {
             order.id,
             resolvedStudyId,
             auth.user.id,
-            String(clinical_indication).trim(),
-            String(technique).trim(),
-            String(findings).trim(),
-            String(impression).trim(),
-            String(recommendations).trim(),
+            cleanIndication,
+            cleanTechnique,
+            cleanFindings,
+            cleanImpression,
+            cleanRecommendations,
             status,
             status === 'Finalized' ? new Date() : null,
           ]
