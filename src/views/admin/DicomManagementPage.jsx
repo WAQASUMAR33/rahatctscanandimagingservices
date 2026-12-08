@@ -50,6 +50,7 @@ import PageHeader from '@/components/PageHeader';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { filterPatientRecords } from '@/components/PatientFilterBar';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
 export default function DicomManagementPage() {
@@ -71,6 +72,12 @@ export default function DicomManagementPage() {
 
   const [matchStudy, setMatchStudy] = useState(null);
   const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [studySearch, setStudySearch] = useState('');
+  const [studyMatchFilter, setStudyMatchFilter] = useState('All');
+  const [studyVerifyFilter, setStudyVerifyFilter] = useState('All');
+  const [studyStorageFilter, setStudyStorageFilter] = useState('All');
+  const [studyDateFrom, setStudyDateFrom] = useState('');
+  const [studyDateTo, setStudyDateTo] = useState('');
   const [storageStatus, setStorageStatus] = useState(null);
   const [policyForm, setPolicyForm] = useState({ retention_days: 15, max_storage_gb: 40, auto_cleanup_enabled: true });
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -228,6 +235,25 @@ export default function DicomManagementPage() {
   };
 
   const unmatchedStudies = studies.filter((s) => s.match_status === 'Unmatched');
+  const filteredStudies = filterPatientRecords(
+    studies,
+    {
+      search: studySearch,
+      dateFrom: studyDateFrom,
+      dateTo: studyDateTo,
+      selects: {
+        match_status: studyMatchFilter,
+        verification_status: studyVerifyFilter,
+        storage_status: studyStorageFilter,
+      },
+    },
+    { getDateValue: (s) => s.storage_date || s.received_at }
+  );
+  const filteredUnmatched = filterPatientRecords(
+    unmatchedStudies,
+    { search: studySearch, dateFrom: studyDateFrom, dateTo: studyDateTo },
+    { getDateValue: (s) => s.storage_date || s.received_at }
+  );
   const errorLogs = logs.filter((l) => l.log_level === 'ERROR');
   const filteredLogs = logLevelFilter === 'All' ? logs : logs.filter((l) => l.log_level === logLevelFilter);
 
@@ -397,81 +423,146 @@ export default function DicomManagementPage() {
           )}
 
           {tab === 2 && (
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow><TableCell>Study UID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Date Bucket</TableCell><TableCell>Files</TableCell><TableCell>Match / Verify</TableCell><TableCell>Storage</TableCell><TableCell align="right">Action</TableCell></TableRow>
-                </TableHead>
-                <TableBody>
-                  {studies.map((s) => (
-                    <TableRow key={s.id} hover>
-                      <TableCell>
-                        <Typography variant="caption" fontWeight={600} display="block">{s.study_uid}</Typography>
-                        <Typography variant="caption" color="text.secondary">{formatDateTime(s.received_at)}</Typography>
-                      </TableCell>
-                      <TableCell>{s.patient_name || s.patient_name_dicom || 'Unknown'} ({s.order_id || 'Unlinked'})</TableCell>
-                      <TableCell>
-                        <OrderedTestsList
-                          orderedTests={s.ordered_tests}
-                          fallbackTitle={s.test_title_snapshot || s.study_description || '—'}
-                          fallbackIds={s.test_id_snapshot}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="caption" fontWeight={700} display="block">
-                          {s.storage_date ? String(s.storage_date).slice(0, 10) : '—'}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">{s.storage_provider || 'local'}</Typography>
-                      </TableCell>
-                      <TableCell>{s.instance_count}</TableCell>
-                      <TableCell>
-                        <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                          <StatusChip status={s.match_status} />
-                          <StatusChip status={s.verification_status} />
-                        </Stack>
-                      </TableCell>
-                      <TableCell>
-                        <StatusChip status={s.storage_status || 'Active'} />
-                      </TableCell>
-                      <TableCell align="right">
-                        {s.storage_status !== 'Purged' ? (
-                          <Button size="small" color="warning" variant="outlined" onClick={() => handlePurgeSingleStudy(s)}>
-                            Purge Images
-                          </Button>
-                        ) : (
-                          <Typography variant="caption" color="text.secondary">Report Kept</Typography>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {studies.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No DICOM studies received yet.</TableCell></TableRow>}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Box>
+              <PatientFilterBar
+                search={studySearch}
+                onSearchChange={setStudySearch}
+                searchPlaceholder="Search patient name, DICOM name, Order ID, Accession #, Study UID, or test..."
+                selectFilters={[
+                  {
+                    key: 'match_status',
+                    label: 'Match',
+                    value: studyMatchFilter,
+                    onChange: setStudyMatchFilter,
+                    options: [
+                      { value: 'All', label: 'All Match' },
+                      { value: 'Matched', label: 'Matched' },
+                      { value: 'Unmatched', label: 'Unmatched' },
+                    ],
+                    md: 2,
+                  },
+                  {
+                    key: 'verification_status',
+                    label: 'Verification',
+                    value: studyVerifyFilter,
+                    onChange: setStudyVerifyFilter,
+                    options: [
+                      { value: 'All', label: 'All Verify' },
+                      { value: 'Pending', label: 'Pending' },
+                      { value: 'Verified', label: 'Verified' },
+                      { value: 'Rejected', label: 'Rejected' },
+                    ],
+                    md: 2,
+                  },
+                  {
+                    key: 'storage_status',
+                    label: 'Storage',
+                    value: studyStorageFilter,
+                    onChange: setStudyStorageFilter,
+                    options: [
+                      { value: 'All', label: 'All Storage' },
+                      { value: 'Active', label: 'Active' },
+                      { value: 'Purged', label: 'Purged' },
+                    ],
+                    md: 2,
+                  },
+                ]}
+                dateFrom={studyDateFrom}
+                dateTo={studyDateTo}
+                onDateFromChange={setStudyDateFrom}
+                onDateToChange={setStudyDateTo}
+                totalCount={studies.length}
+                filteredCount={filteredStudies.length}
+              />
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow><TableCell>Study UID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Date Bucket</TableCell><TableCell>Files</TableCell><TableCell>Match / Verify</TableCell><TableCell>Storage</TableCell><TableCell align="right">Action</TableCell></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {filteredStudies.map((s) => (
+                      <TableRow key={s.id} hover>
+                        <TableCell>
+                          <Typography variant="caption" fontWeight={600} display="block">{s.study_uid}</Typography>
+                          <Typography variant="caption" color="text.secondary">{formatDateTime(s.received_at)}</Typography>
+                        </TableCell>
+                        <TableCell>{s.patient_name || s.patient_name_dicom || 'Unknown'} ({s.order_id || 'Unlinked'})</TableCell>
+                        <TableCell>
+                          <OrderedTestsList
+                            orderedTests={s.ordered_tests}
+                            fallbackTitle={s.test_title_snapshot || s.study_description || '—'}
+                            fallbackIds={s.test_id_snapshot}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="caption" fontWeight={700} display="block">
+                            {s.storage_date ? String(s.storage_date).slice(0, 10) : '—'}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">{s.storage_provider || 'local'}</Typography>
+                        </TableCell>
+                        <TableCell>{s.instance_count}</TableCell>
+                        <TableCell>
+                          <Stack direction="row" spacing={0.5} flexWrap="wrap">
+                            <StatusChip status={s.match_status} />
+                            <StatusChip status={s.verification_status} />
+                          </Stack>
+                        </TableCell>
+                        <TableCell>
+                          <StatusChip status={s.storage_status || 'Active'} />
+                        </TableCell>
+                        <TableCell align="right">
+                          {s.storage_status !== 'Purged' ? (
+                            <Button size="small" color="warning" variant="outlined" onClick={() => handlePurgeSingleStudy(s)}>
+                              Purge Images
+                            </Button>
+                          ) : (
+                            <Typography variant="caption" color="text.secondary">Report Kept</Typography>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {filteredStudies.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No DICOM studies match the current filters.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
           )}
 
           {tab === 3 && (
-            <TableContainer>
-              <Table size="small">
-                <TableHead><TableRow><TableCell>Study UID</TableCell><TableCell>DICOM Patient</TableCell><TableCell>Accession</TableCell><TableCell>Received</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
-                <TableBody>
-                  {unmatchedStudies.map((s) => (
-                    <TableRow key={s.id}>
-                      <TableCell>{s.study_uid}</TableCell>
-                      <TableCell>{s.patient_id_dicom || '—'} / {s.patient_name_dicom || 'Unknown'}</TableCell>
-                      <TableCell>{s.accession_number || '—'}</TableCell>
-                      <TableCell>{formatDateTime(s.received_at)}</TableCell>
-                      <TableCell align="right">
-                        <Button size="small" variant="contained" startIcon={<LinkIcon />} onClick={() => { setMatchStudy(s); setSelectedOrderId(''); }}>
-                          Match to Patient
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {unmatchedStudies.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}>All studies are matched.</TableCell></TableRow>}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Box>
+              <PatientFilterBar
+                search={studySearch}
+                onSearchChange={setStudySearch}
+                searchPlaceholder="Search unmatched studies by patient name, DICOM ID, Accession #, or Study UID..."
+                dateFrom={studyDateFrom}
+                dateTo={studyDateTo}
+                onDateFromChange={setStudyDateFrom}
+                onDateToChange={setStudyDateTo}
+                totalCount={unmatchedStudies.length}
+                filteredCount={filteredUnmatched.length}
+              />
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Study UID</TableCell><TableCell>DICOM Patient</TableCell><TableCell>Accession</TableCell><TableCell>Received</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {filteredUnmatched.map((s) => (
+                      <TableRow key={s.id}>
+                        <TableCell>{s.study_uid}</TableCell>
+                        <TableCell>{s.patient_id_dicom || '—'} / {s.patient_name_dicom || 'Unknown'}</TableCell>
+                        <TableCell>{s.accession_number || '—'}</TableCell>
+                        <TableCell>{formatDateTime(s.received_at)}</TableCell>
+                        <TableCell align="right">
+                          <Button size="small" variant="contained" startIcon={<LinkIcon />} onClick={() => { setMatchStudy(s); setSelectedOrderId(''); }}>
+                            Match to Patient
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {filteredUnmatched.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}>No unmatched studies matching filter.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
           )}
 
           {tab === 4 && (

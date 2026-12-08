@@ -43,12 +43,31 @@ import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
 export function TechnicianDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
-  useEffect(() => { api.get('/dashboard/summary').then((res) => setData(res.data)); }, []);
+  const [orders, setOrders] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [priorityFilter, setPriorityFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  useEffect(() => {
+    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]).then(([sumRes, ordRes]) => {
+      setData(sumRes.data);
+      setOrders(ordRes.data.orders || []);
+    });
+  }, []);
+
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { scan_status: statusFilter, priority: priorityFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   return (
     <Box>
@@ -63,13 +82,79 @@ export function TechnicianDashboardPage() {
         }
       />
       {data && (
-        <Grid container spacing={2.5}>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="success.main" /></Grid>
+        <Grid container spacing={2.5} sx={{ mb: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} onClick={() => router.push('/technician/pending-scans')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" onClick={() => router.push('/technician/image-verification')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" onClick={() => router.push('/technician/zip-archives')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="success.main" onClick={() => router.push('/technician/drive-uploads')} /></Grid>
         </Grid>
       )}
+
+      <Card>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>Patient Scan Queue</Typography>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Filter patients by name, Patient ID, Order ID, Accession #, or test..."
+            selectFilters={[
+              {
+                key: 'scan_status',
+                label: 'Scan Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+              },
+              {
+                key: 'priority',
+                label: 'Priority',
+                value: priorityFilter,
+                onChange: setPriorityFilter,
+                options: [
+                  { value: 'All', label: 'All Priorities' },
+                  { value: 'STAT', label: 'STAT' },
+                  { value: 'Urgent', label: 'Urgent' },
+                  { value: 'Routine', label: 'Routine' },
+                ],
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Registered</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+              <TableBody>
+                {filteredOrders.slice(0, 15).map((o) => (
+                  <TableRow key={o.id} hover>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
+                      <Typography variant="caption" color="text.secondary">{o.order_id} · ACC: {o.accession_number}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <OrderedTestsList orderedTests={o.ordered_tests} fallbackTitle={o.test_title_snapshot} fallbackIds={o.test_id_snapshot} compact />
+                    </TableCell>
+                    <TableCell><StatusChip status={o.priority} /></TableCell>
+                    <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                    <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                    <TableCell align="right">
+                      <Button size="small" variant="outlined" onClick={() => router.push('/technician/scan-processing')}>Process</Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {filteredOrders.length === 0 && (
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patients in scan queue.</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
     </Box>
   );
 }
@@ -81,6 +166,11 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
   const [importFiles, setImportFiles] = useState([]);
   const [importDesc, setImportDesc] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [priorityFilter, setPriorityFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -177,6 +267,11 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
     all: ['Scan Processing & Hitachi CT Workflow', 'Verify patient IDs, perform Hitachi CT scans, and import DICOM/CT images'],
   };
   const [title, subtitle] = titles[mode] || titles.all;
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { scan_status: statusFilter, priority: priorityFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   return (
     <Box>
@@ -188,11 +283,44 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Order ID, Accession #, or test..."
+            selectFilters={[
+              {
+                key: 'scan_status',
+                label: 'Scan Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+              },
+              {
+                key: 'priority',
+                label: 'Priority',
+                value: priorityFilter,
+                onChange: setPriorityFilter,
+                options: [
+                  { value: 'All', label: 'All Priorities' },
+                  { value: 'STAT', label: 'STAT' },
+                  { value: 'Urgent', label: 'Urgent' },
+                  { value: 'Routine', label: 'Routine' },
+                ],
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Radiologist</TableCell><TableCell align="right">Hitachi CT Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {orders.map((o) => (
+                {filteredOrders.map((o) => (
                   <TableRow key={o.id} hover>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
@@ -275,6 +403,11 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [previewStudy, setPreviewStudy] = useState(null);
   const [previewPage, setPreviewPage] = useState(0);
   const [previewImagesOnly, setPreviewImagesOnly] = useState(true);
+  const [search, setSearch] = useState('');
+  const [matchFilter, setMatchFilter] = useState('All');
+  const [verifyFilter, setVerifyFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -342,16 +475,60 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
     }
   };
 
+  const filteredStudies = filterPatientRecords(
+    studies,
+    { search, dateFrom, dateTo, selects: { match_status: matchFilter, verification_status: verifyFilter } },
+    { getDateValue: (s) => s.storage_date || s.received_at }
+  );
+
   return (
     <Box>
       <PageHeader title={mode === 'verify' ? 'Image Verification Queue' : 'DICOM & Imaging Studies'} subtitle="Verify Hitachi CT image quality and package verified studies into ZIP archives" />
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, DICOM name, Patient ID, Order ID, Accession #, or Study UID..."
+            selectFilters={[
+              {
+                key: 'match_status',
+                label: 'Match Status',
+                value: matchFilter,
+                onChange: setMatchFilter,
+                options: [
+                  { value: 'All', label: 'All Match' },
+                  { value: 'Matched', label: 'Matched' },
+                  { value: 'Unmatched', label: 'Unmatched' },
+                ],
+                md: 2,
+              },
+              {
+                key: 'verification_status',
+                label: 'Verification',
+                value: verifyFilter,
+                onChange: setVerifyFilter,
+                options: [
+                  { value: 'All', label: 'All Verification' },
+                  { value: 'Pending', label: 'Pending' },
+                  { value: 'Verified', label: 'Verified' },
+                  { value: 'Rejected', label: 'Rejected' },
+                ],
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={studies.length}
+            filteredCount={filteredStudies.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell>ZIP / Drive</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {studies.map((s) => (
+                {filteredStudies.map((s) => (
                   <TableRow key={s.id} hover>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700}>{s.patient_name || s.patient_name_dicom || 'Unmatched'}</Typography>
@@ -526,6 +703,10 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
 export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
   const [archives, setArchives] = useState([]);
   const [uploads, setUploads] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -547,12 +728,51 @@ export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
   };
 
   const showHistory = mode === 'history' || mode === 'admin-drive';
+  const filteredArchives = filterPatientRecords(
+    archives,
+    { search, dateFrom, dateTo, selects: { drive_status: statusFilter } },
+    {
+      getDateValue: (a) => a.created_at,
+      selectGetters: { drive_status: (a) => a.drive_upload_status || 'Pending' },
+    }
+  );
+  const filteredUploads = filterPatientRecords(
+    uploads,
+    { search, dateFrom, dateTo, selects: { upload_status: statusFilter } },
+    { getDateValue: (u) => u.uploaded_at || u.created_at }
+  );
 
   return (
     <Box>
       <PageHeader
         title={mode === 'archives' ? 'ZIP Archive Management' : mode === 'uploads' ? 'Google Drive Uploads' : 'Google Drive Upload History & Management'}
         subtitle="Real ZIP packaging of verified Hitachi CT studies and delivery to Google Drive / Radiologist reporting queue"
+      />
+      <PatientFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search by Patient Name, Order ID, Archive ID, Upload ID, or Test..."
+        selectFilters={[
+          {
+            key: 'status',
+            label: 'Drive Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'All', label: 'All Statuses' },
+              { value: 'Pending', label: 'Pending' },
+              { value: 'Uploaded', label: 'Uploaded' },
+              { value: 'Staged', label: 'Staged' },
+              { value: 'Failed', label: 'Failed' },
+            ],
+          },
+        ]}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateFromChange={setDateFrom}
+        onDateToChange={setDateTo}
+        totalCount={showHistory ? uploads.length : archives.length}
+        filteredCount={showHistory ? filteredUploads.length : filteredArchives.length}
       />
       {!showHistory && (
         <Card sx={{ mb: 3 }}>
@@ -562,7 +782,7 @@ export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Archive ID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Files / Size</TableCell><TableCell>Drive Status</TableCell><TableCell>Created</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {archives.map((a) => (
+                  {filteredArchives.map((a) => (
                     <TableRow key={a.id} hover>
                       <TableCell><strong>{a.archive_id}</strong></TableCell>
                       <TableCell>{a.patient_name || '—'} ({a.order_id || '—'})</TableCell>
@@ -583,7 +803,7 @@ export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {archives.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No ZIP archives generated yet.</TableCell></TableRow>}
+                  {filteredArchives.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No ZIP archives matching filter.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -593,12 +813,12 @@ export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
 
       <Card>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Google Drive Upload History ({uploads.length})</Typography>
+          <Typography variant="h6" gutterBottom>Google Drive Upload History ({filteredUploads.length})</Typography>
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Upload ID</TableCell><TableCell>Archive / Patient</TableCell><TableCell>Mode</TableCell><TableCell>Status</TableCell><TableCell>Notes</TableCell><TableCell>Time</TableCell></TableRow></TableHead>
               <TableBody>
-                {uploads.map((u) => (
+                {filteredUploads.map((u) => (
                   <TableRow key={u.id} hover>
                     <TableCell><strong>{u.upload_id}</strong></TableCell>
                     <TableCell>{u.archive_id} · {u.patient_name || '—'} ({u.order_id || '—'})</TableCell>
@@ -608,7 +828,7 @@ export function TechnicianArchivesDrivePage({ mode = 'archives' }) {
                     <TableCell>{formatDateTime(u.uploaded_at)}</TableCell>
                   </TableRow>
                 ))}
-                {uploads.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No Drive uploads recorded yet.</TableCell></TableRow>}
+                {filteredUploads.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No Drive uploads matching filter.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>

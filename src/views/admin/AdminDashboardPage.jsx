@@ -29,6 +29,8 @@ import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
+import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useBranding } from '@/context/BrandingContext';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
@@ -36,15 +38,22 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const { branding } = useBranding();
   const [data, setData] = useState(null);
+  const [recentOrders, setRecentOrders] = useState([]);
+  const [patientSearch, setPatientSearch] = useState('');
+  const [patientStatus, setPatientStatus] = useState('All');
+  const [patientDateFrom, setPatientDateFrom] = useState('');
+  const [patientDateTo, setPatientDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let mounted = true;
-    api
-      .get('/dashboard/summary')
-      .then((res) => {
-        if (mounted) setData(res.data);
+    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')])
+      .then(([sumRes, ordRes]) => {
+        if (mounted) {
+          setData(sumRes.data);
+          setRecentOrders(ordRes.data.orders || []);
+        }
       })
       .catch((err) => {
         if (mounted) setError(err.response?.data?.message || 'Failed to load dashboard metrics.');
@@ -56,6 +65,12 @@ export default function AdminDashboardPage() {
       mounted = false;
     };
   }, []);
+
+  const filteredOrders = filterPatientRecords(
+    recentOrders,
+    { search: patientSearch, dateFrom: patientDateFrom, dateTo: patientDateTo, selects: { scan_status: patientStatus } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   if (loading) {
     return (
@@ -287,6 +302,82 @@ export default function AdminDashboardPage() {
               </Card>
             </Grid>
           </Grid>
+
+          <Card sx={{ mb: 3 }}>
+            <CardContent sx={{ p: 2.6 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.8 }}>
+                <Typography variant="h6">Recent Patients &amp; Orders</Typography>
+                <Button size="small" endIcon={<ArrowForwardIcon />} onClick={() => router.push('/admin/patients')}>
+                  Full Patient List
+                </Button>
+              </Box>
+              <PatientFilterBar
+                search={patientSearch}
+                onSearchChange={setPatientSearch}
+                searchPlaceholder="Filter patients by name, Patient ID, Order ID, Receipt #, or test..."
+                selectFilters={[
+                  {
+                    key: 'scan_status',
+                    label: 'Status',
+                    value: patientStatus,
+                    onChange: setPatientStatus,
+                    options: buildUniqueOptions(recentOrders, 'scan_status', 'All Statuses'),
+                  },
+                ]}
+                dateFrom={patientDateFrom}
+                dateTo={patientDateTo}
+                onDateFromChange={setPatientDateFrom}
+                onDateToChange={setPatientDateTo}
+                totalCount={recentOrders.length}
+                filteredCount={filteredOrders.length}
+              />
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Patient &amp; Order</TableCell>
+                      <TableCell>Diagnostic Tests</TableCell>
+                      <TableCell>Radiologist</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Net / Paid</TableCell>
+                      <TableCell>Registered</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {filteredOrders.slice(0, 15).map((o) => (
+                      <TableRow key={o.id} hover>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
+                          <Typography variant="caption" color="text.secondary">{o.order_id} · {o.receipt_number || '—'}</Typography>
+                        </TableCell>
+                        <TableCell>
+                          <OrderedTestsList
+                            orderedTests={o.ordered_tests}
+                            fallbackTitle={o.test_title_snapshot}
+                            fallbackIds={o.test_id_snapshot}
+                            compact
+                          />
+                        </TableCell>
+                        <TableCell>{o.radiologist_name || 'Unassigned'}</TableCell>
+                        <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                        <TableCell align="right">
+                          {formatCurrency(o.net_fee)} / {formatCurrency(o.amount_paid)}
+                        </TableCell>
+                        <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                      </TableRow>
+                    ))}
+                    {filteredOrders.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                          No patients match the selected filters.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </CardContent>
+          </Card>
 
           <Card>
             <CardContent sx={{ p: 2.6 }}>

@@ -35,16 +35,28 @@ import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
 export function AdminFinancialsPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     api.get('/dashboard/financials').then((res) => setData(res.data)).catch((err) => setError(err.response?.data?.message || 'Failed to load financials.'));
   }, []);
+
+  const recentTransactions = data?.recentTransactions || [];
+  const filteredTransactions = filterPatientRecords(
+    recentTransactions,
+    { search, dateFrom, dateTo, selects: { payment_status: paymentFilter } },
+    { getDateValue: (t) => t.created_at }
+  );
 
   return (
     <Box>
@@ -85,11 +97,36 @@ export function AdminFinancialsPage() {
           <Card>
             <CardContent>
               <Typography variant="h6" gutterBottom>Recent Billing &amp; Receipt Transactions</Typography>
+              <PatientFilterBar
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Search by Receipt #, Patient Name, Patient ID, or Test..."
+                selectFilters={[
+                  {
+                    key: 'payment_status',
+                    label: 'Payment Status',
+                    value: paymentFilter,
+                    onChange: setPaymentFilter,
+                    options: [
+                      { value: 'All', label: 'All Payments' },
+                      { value: 'Paid', label: 'Paid' },
+                      { value: 'Partial', label: 'Partial' },
+                      { value: 'Unpaid', label: 'Unpaid' },
+                    ],
+                  },
+                ]}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onDateFromChange={setDateFrom}
+                onDateToChange={setDateTo}
+                totalCount={recentTransactions.length}
+                filteredCount={filteredTransactions.length}
+              />
               <TableContainer>
                 <Table size="small">
                   <TableHead><TableRow><TableCell>Receipt #</TableCell><TableCell>Patient</TableCell><TableCell>Diagnostic Test</TableCell><TableCell align="right">Original Fee</TableCell><TableCell align="right">Discount</TableCell><TableCell align="right">Net / Paid</TableCell><TableCell>Status</TableCell><TableCell>Date</TableCell></TableRow></TableHead>
                   <TableBody>
-                    {(data.recentTransactions || []).map((t) => (
+                    {filteredTransactions.map((t) => (
                       <TableRow key={t.order_id} hover>
                         <TableCell>{t.receipt_number}</TableCell>
                         <TableCell>{t.patient_name} ({t.patient_id})</TableCell>
@@ -107,6 +144,9 @@ export function AdminFinancialsPage() {
                         <TableCell>{formatDateTime(t.created_at)}</TableCell>
                       </TableRow>
                     ))}
+                    {filteredTransactions.length === 0 && (
+                      <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No matching transactions found.</TableCell></TableRow>
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -291,6 +331,10 @@ export function AdminSettingsPage() {
 export function AdminStaffOversightPage({ roleName, title, subtitle }) {
   const [users, setUsers] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     Promise.all([api.get('/users', { params: { role: roleName, limit: 50 } }), api.get('/patients/orders')]).then(([uRes, oRes]) => {
@@ -298,6 +342,12 @@ export function AdminStaffOversightPage({ roleName, title, subtitle }) {
       setOrders(oRes.data.orders || []);
     });
   }, [roleName]);
+
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { scan_status: statusFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   return (
     <Box>
@@ -320,12 +370,32 @@ export function AdminStaffOversightPage({ roleName, title, subtitle }) {
       </Card>
       <Card>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Active Workflow Orders ({orders.length})</Typography>
+          <Typography variant="h6" gutterBottom>Active Workflow Orders ({filteredOrders.length})</Typography>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Order ID, Technician, Radiologist, or test..."
+            selectFilters={[
+              {
+                key: 'scan_status',
+                label: 'Scan Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Order ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Technician</TableCell><TableCell>Radiologist</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
               <TableBody>
-                {orders.slice(0, 20).map((o) => (
+                {filteredOrders.map((o) => (
                   <TableRow key={o.id}>
                     <TableCell>{o.order_id}</TableCell>
                     <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
@@ -341,6 +411,9 @@ export function AdminStaffOversightPage({ roleName, title, subtitle }) {
                     <TableCell><StatusChip status={o.scan_status} /></TableCell>
                   </TableRow>
                 ))}
+                {filteredOrders.length === 0 && (
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching workflow orders.</TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>

@@ -53,16 +53,28 @@ import SearchableSelect from '@/components/SearchableSelect';
 import SearchableMultiSelect from '@/components/SearchableMultiSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
 export function ReceptionDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     api.get('/dashboard/summary').then((res) => setData(res.data));
   }, []);
+
+  const recentOrders = data?.recentOrders || [];
+  const filteredRecentOrders = filterPatientRecords(
+    recentOrders,
+    { search, dateFrom, dateTo, selects: { scan_status: statusFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   return (
     <Box>
@@ -101,13 +113,33 @@ export function ReceptionDashboardPage() {
           <Card>
             <CardContent>
               <Typography variant="h6" gutterBottom>Recent Patient Registrations</Typography>
+              <PatientFilterBar
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Filter patients by name, Patient ID, Order ID, Receipt #, or test..."
+                selectFilters={[
+                  {
+                    key: 'scan_status',
+                    label: 'Scan Status',
+                    value: statusFilter,
+                    onChange: setStatusFilter,
+                    options: buildUniqueOptions(recentOrders, 'scan_status', 'All Statuses'),
+                  },
+                ]}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onDateFromChange={setDateFrom}
+                onDateToChange={setDateTo}
+                totalCount={recentOrders.length}
+                filteredCount={filteredRecentOrders.length}
+              />
               <TableContainer>
                 <Table size="small">
                   <TableHead>
                     <TableRow><TableCell>Order / Receipt</TableCell><TableCell>Patient</TableCell><TableCell>Selected Test</TableCell><TableCell align="right">Net Fee</TableCell><TableCell>Status</TableCell><TableCell>Registered At</TableCell></TableRow>
                   </TableHead>
                   <TableBody>
-                    {(data.recentOrders || []).map((o) => (
+                    {filteredRecentOrders.map((o) => (
                       <TableRow key={o.order_id} hover>
                         <TableCell>
                           <Typography variant="body2" fontWeight={700}>{o.order_id}</Typography>
@@ -126,6 +158,9 @@ export function ReceptionDashboardPage() {
                         <TableCell>{formatDateTime(o.created_at)}</TableCell>
                       </TableRow>
                     ))}
+                    {filteredRecentOrders.length === 0 && (
+                      <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patient registrations.</TableCell></TableRow>
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -734,9 +769,25 @@ export function PatientListPage() {
     setTotal(res.data.pagination?.total || 0);
   }, [page, rowsPerPage, debouncedSearch, statusFilter]);
 
+  const [referredFilter, setReferredFilter] = useState('All');
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
   useEffect(() => {
     load();
   }, [load]);
+
+  const filteredPatients = filterPatientRecords(
+    patients,
+    {
+      search: '',
+      dateFrom,
+      dateTo,
+      selects: { referred_by: referredFilter, radiologist_name: radiologistFilter },
+    },
+    { getDateValue: (p) => p.waiting_since || p.created_at }
+  );
 
   return (
     <Box>
@@ -780,47 +831,63 @@ export function PatientListPage() {
 
       <Card>
         <CardContent>
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={1.5}
-            sx={{ mb: 2.5 }}
-            alignItems={{ xs: 'stretch', sm: 'center' }}
-          >
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="Search by Patient ID, Name, Phone, Referred By, Radiologist, or Test..."
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(0);
-              }}
-              sx={{ flex: 1 }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-            />
-
-            <SearchableSelect
-              label="Filter Status"
-              value={statusFilter}
-              onChange={(val) => {
-                setStatusFilter(val);
-                setPage(0);
-              }}
-              options={[
-                { value: 'All', label: 'All Statuses' },
-                { value: 'Waiting', label: 'Waiting' },
-                { value: 'Report Prepared', label: 'Report Prepared' },
-                { value: 'Received', label: 'Received' },
-              ]}
-              sx={{ width: { xs: '100%', sm: 210 } }}
-            />
-          </Stack>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(0);
+            }}
+            searchPlaceholder="Search by Patient ID, Name, Phone, Referred By, Radiologist, or Test..."
+            selectFilters={[
+              {
+                key: 'status',
+                label: 'Report Status',
+                value: statusFilter,
+                onChange: (val) => {
+                  setStatusFilter(val);
+                  setPage(0);
+                },
+                options: [
+                  { value: 'All', label: 'All Statuses' },
+                  { value: 'Waiting', label: 'Waiting' },
+                  { value: 'Report Prepared', label: 'Report Prepared' },
+                  { value: 'Received', label: 'Received' },
+                ],
+                md: 2,
+              },
+              {
+                key: 'referred_by',
+                label: 'Referred By',
+                value: referredFilter,
+                onChange: setReferredFilter,
+                options: buildUniqueOptions(patients, 'referred_by', 'All Doctors'),
+                md: 2,
+              },
+              {
+                key: 'radiologist_name',
+                label: 'Radiologist',
+                value: radiologistFilter,
+                onChange: setRadiologistFilter,
+                options: buildUniqueOptions(patients, 'radiologist_name', 'All Radiologists'),
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={patients.length}
+            filteredCount={filteredPatients.length}
+            onReset={() => {
+              setSearch('');
+              setStatusFilter('All');
+              setReferredFilter('All');
+              setRadiologistFilter('All');
+              setDateFrom('');
+              setDateTo('');
+              setPage(0);
+            }}
+          />
 
           <TableContainer>
             <Table size="small">
@@ -836,7 +903,7 @@ export function PatientListPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {patients.map((p) => (
+                {filteredPatients.map((p) => (
                   <TableRow key={p.id} hover>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700} color="primary.main">
@@ -1143,12 +1210,22 @@ export function ReceiptsPage() {
   const [orders, setOrders] = useState([]);
   const [branding, setBranding] = useState({});
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [search, setSearch] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   useEffect(() => {
     Promise.all([api.get('/patients/orders'), api.get('/branding')]).then(([oRes, bRes]) => {
       setOrders(oRes.data.orders || []);
       setBranding(bRes.data.branding || {});
     });
   }, []);
+
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { payment_status: paymentFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
 
   const openReceipt = async (orderId) => {
     const [rRes, bRes] = await Promise.all([api.get(`/patients/orders/${orderId}/receipt`), api.get('/branding')]);
@@ -1161,11 +1238,36 @@ export function ReceiptsPage() {
       <PageHeader title="Patient Receipts" subtitle="Preserved billing records and printable payment receipts" />
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search by Receipt #, Patient Name, Patient ID, Order ID, or Test..."
+            selectFilters={[
+              {
+                key: 'payment_status',
+                label: 'Payment Status',
+                value: paymentFilter,
+                onChange: setPaymentFilter,
+                options: [
+                  { value: 'All', label: 'All Payments' },
+                  { value: 'Paid', label: 'Paid' },
+                  { value: 'Partial', label: 'Partial' },
+                  { value: 'Unpaid', label: 'Unpaid' },
+                ],
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Receipt #</TableCell><TableCell>Patient</TableCell><TableCell>Diagnostic Test</TableCell><TableCell align="right">Original Fee</TableCell><TableCell align="right">Discount</TableCell><TableCell align="right">Net Paid</TableCell><TableCell>Status</TableCell><TableCell align="right">Receipt</TableCell></TableRow></TableHead>
               <TableBody>
-                {orders.map((o) => (
+                {filteredOrders.map((o) => (
                   <TableRow key={o.id} hover>
                     <TableCell><strong>{o.receipt_number}</strong></TableCell>
                     <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
@@ -1183,6 +1285,9 @@ export function ReceiptsPage() {
                     <TableCell align="right"><Button size="small" startIcon={<ReceiptLongIcon />} onClick={() => openReceipt(o.id)}>View / Print</Button></TableCell>
                   </TableRow>
                 ))}
+                {filteredOrders.length === 0 && (
+                  <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No matching receipts found.</TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
@@ -1210,6 +1315,11 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   const [viewReport, setViewReport] = useState(null);
   const [collectTarget, setCollectTarget] = useState(null);
   const [collectorName, setCollectorName] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -1257,17 +1367,78 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   };
   const [title, subtitle] = titles[mode] || titles.ready;
 
+  const filteredPendingOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { scan_status: statusFilter } },
+    { getDateValue: (o) => o.created_at }
+  );
+
+  const filteredReports = filterPatientRecords(
+    reports,
+    { search, dateFrom, dateTo, selects: { effective_status: statusFilter, radiologist_name: radiologistFilter } },
+    {
+      getDateValue: (r) => r.finalized_at || r.updated_at || r.created_at,
+      selectGetters: {
+        effective_status: (r) => (r.scan_status === 'Collected' ? 'Collected' : r.status),
+      },
+    }
+  );
+
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Order ID, Report ID, or test..."
+            selectFilters={
+              mode === 'pending'
+                ? [
+                    {
+                      key: 'scan_status',
+                      label: 'Scan Status',
+                      value: statusFilter,
+                      onChange: setStatusFilter,
+                      options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+                    },
+                  ]
+                : [
+                    {
+                      key: 'effective_status',
+                      label: 'Report Status',
+                      value: statusFilter,
+                      onChange: setStatusFilter,
+                      options: [
+                        { value: 'All', label: 'All Statuses' },
+                        { value: 'Draft', label: 'Draft' },
+                        { value: 'Finalized', label: 'Finalized' },
+                        { value: 'Collected', label: 'Collected' },
+                      ],
+                    },
+                    {
+                      key: 'radiologist_name',
+                      label: 'Radiologist',
+                      value: radiologistFilter,
+                      onChange: setRadiologistFilter,
+                      options: buildUniqueOptions(reports, 'radiologist_name', 'All Radiologists'),
+                    },
+                  ]
+            }
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={mode === 'pending' ? orders.length : reports.length}
+            filteredCount={mode === 'pending' ? filteredPendingOrders.length : filteredReports.length}
+          />
           {mode === 'pending' ? (
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow><TableCell>Order ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Status</TableCell><TableCell>Registered</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {orders.map((o) => (
+                  {filteredPendingOrders.map((o) => (
                     <TableRow key={o.id}>
                       <TableCell>{o.order_id}</TableCell>
                       <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
@@ -1282,7 +1453,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
                       <TableCell>{formatDateTime(o.created_at)}</TableCell>
                     </TableRow>
                   ))}
-                  {orders.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}>No pending reports.</TableCell></TableRow>}
+                  {filteredPendingOrders.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}>No pending reports matching filter.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -1291,7 +1462,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
               <Table size="small">
                 <TableHead><TableRow><TableCell>Report ID</TableCell><TableCell>Patient &amp; Order</TableCell><TableCell>Test</TableCell><TableCell>Radiologist</TableCell><TableCell>Status</TableCell><TableCell>Prints / Collected</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {reports.map((r) => (
+                  {filteredReports.map((r) => (
                     <TableRow key={r.id} hover>
                       <TableCell><strong>{r.report_id}</strong></TableCell>
                       <TableCell>{r.patient_name} ({r.patient_id})<Typography variant="caption" display="block" color="text.secondary">{r.order_id}</Typography></TableCell>
@@ -1320,7 +1491,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {reports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports found.</TableCell></TableRow>}
+                  {filteredReports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports matching filter.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </TableContainer>

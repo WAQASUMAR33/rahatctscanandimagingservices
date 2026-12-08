@@ -42,6 +42,7 @@ import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
@@ -49,6 +50,11 @@ export function DoctorDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     api
@@ -56,6 +62,21 @@ export function DoctorDashboardPage() {
       .then((res) => setData(res.data))
       .catch((err) => setError(err.response?.data?.message || 'Failed to load doctor dashboard.'));
   }, []);
+
+  const recentPatients = data?.recentPatients || [];
+  const filteredRecentPatients = filterPatientRecords(
+    recentPatients,
+    {
+      search,
+      dateFrom,
+      dateTo,
+      selects: { patient_report_status: statusFilter, radiologist_name: radiologistFilter },
+    },
+    {
+      getDateValue: (p) => p.waiting_since || p.created_at,
+      selectGetters: { patient_report_status: (p) => p.patient_report_status || 'Waiting' },
+    }
+  );
 
   return (
     <Box>
@@ -126,6 +147,38 @@ export function DoctorDashboardPage() {
                   View All Patients
                 </Button>
               </Stack>
+              <PatientFilterBar
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Search your referred patients by name, Patient ID, Order ID, or test..."
+                selectFilters={[
+                  {
+                    key: 'patient_report_status',
+                    label: 'Report Status',
+                    value: statusFilter,
+                    onChange: setStatusFilter,
+                    options: [
+                      { value: 'All', label: 'All Statuses' },
+                      { value: 'Waiting', label: 'Waiting' },
+                      { value: 'Report Prepared', label: 'Report Prepared' },
+                      { value: 'Received', label: 'Received' },
+                    ],
+                  },
+                  {
+                    key: 'radiologist_name',
+                    label: 'Radiologist',
+                    value: radiologistFilter,
+                    onChange: setRadiologistFilter,
+                    options: buildUniqueOptions(recentPatients, 'radiologist_name', 'All Radiologists'),
+                  },
+                ]}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onDateFromChange={setDateFrom}
+                onDateToChange={setDateTo}
+                totalCount={recentPatients.length}
+                filteredCount={filteredRecentPatients.length}
+              />
               <TableContainer>
                 <Table size="small">
                   <TableHead>
@@ -139,7 +192,7 @@ export function DoctorDashboardPage() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {(data.recentPatients || []).map((p) => (
+                    {filteredRecentPatients.map((p) => (
                       <TableRow key={`${p.id}-${p.order_id || 'none'}`} hover>
                         <TableCell>
                           <Typography variant="body2" fontWeight={700} color="primary.main">
@@ -224,6 +277,9 @@ export function DoctorPatientsPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 250);
   const [statusFilter, setStatusFilter] = useState('All');
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   const load = useCallback(async () => {
     const res = await api.get('/doctors/portal/patients', {
@@ -236,6 +292,12 @@ export function DoctorPatientsPage() {
     load();
   }, [load]);
 
+  const filteredPatients = filterPatientRecords(
+    patients,
+    { search: '', dateFrom, dateTo, selects: { radiologist_name: radiologistFilter } },
+    { getDateValue: (p) => p.waiting_since || p.created_at }
+  );
+
   return (
     <Box>
       <PageHeader
@@ -244,40 +306,45 @@ export function DoctorPatientsPage() {
       />
       <Card>
         <CardContent>
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={1.5}
-            sx={{ mb: 2.5 }}
-            alignItems={{ xs: 'stretch', sm: 'center' }}
-          >
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="Search by Patient ID, Name, Phone, Order #, or Test..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              sx={{ flex: 1 }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-            />
-            <SearchableSelect
-              label="Filter Status"
-              value={statusFilter}
-              onChange={(val) => setStatusFilter(val)}
-              options={[
-                { value: 'All', label: 'All Statuses' },
-                { value: 'Waiting', label: 'Waiting' },
-                { value: 'Report Prepared', label: 'Report Prepared' },
-                { value: 'Received', label: 'Received' },
-              ]}
-              sx={{ width: { xs: '100%', sm: 200 } }}
-            />
-          </Stack>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search by Patient ID, Name, Phone, Order #, or Test..."
+            selectFilters={[
+              {
+                key: 'status',
+                label: 'Report Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: [
+                  { value: 'All', label: 'All Statuses' },
+                  { value: 'Waiting', label: 'Waiting' },
+                  { value: 'Report Prepared', label: 'Report Prepared' },
+                  { value: 'Received', label: 'Received' },
+                ],
+              },
+              {
+                key: 'radiologist_name',
+                label: 'Radiologist',
+                value: radiologistFilter,
+                onChange: setRadiologistFilter,
+                options: buildUniqueOptions(patients, 'radiologist_name', 'All Radiologists'),
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={patients.length}
+            filteredCount={filteredPatients.length}
+            onReset={() => {
+              setSearch('');
+              setStatusFilter('All');
+              setRadiologistFilter('All');
+              setDateFrom('');
+              setDateTo('');
+            }}
+          />
 
           <TableContainer>
             <Table size="small">
@@ -292,7 +359,7 @@ export function DoctorPatientsPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {patients.map((p) => (
+                {filteredPatients.map((p) => (
                   <TableRow key={`${p.id}-${p.order_db_id || 'none'}`} hover>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700} color="primary.main">
@@ -623,6 +690,9 @@ export function DoctorTestReportsPage() {
   const [branding, setBranding] = useState({});
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 250);
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [viewReport, setViewReport] = useState(null);
 
   const load = useCallback(async () => {
@@ -645,6 +715,12 @@ export function DoctorTestReportsPage() {
     load();
   }, [load]);
 
+  const filteredReports = filterPatientRecords(
+    reports,
+    { search: '', dateFrom, dateTo, selects: { radiologist_name: radiologistFilter } },
+    { getDateValue: (r) => r.finalized_at || r.registered_at }
+  );
+
   return (
     <Box>
       <PageHeader
@@ -654,18 +730,30 @@ export function DoctorTestReportsPage() {
 
       <Card>
         <CardContent>
-          <TextField
-            size="small"
-            placeholder="Search by Report ID, Patient ID, Name, Order #, or Test..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            sx={{ mb: 2.5, width: { xs: '100%', sm: 420 } }}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" />
-                </InputAdornment>
-              ),
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search by Report ID, Patient ID, Name, Order #, or Test..."
+            selectFilters={[
+              {
+                key: 'radiologist_name',
+                label: 'Radiologist',
+                value: radiologistFilter,
+                onChange: setRadiologistFilter,
+                options: buildUniqueOptions(reports, 'radiologist_name', 'All Radiologists'),
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={reports.length}
+            filteredCount={filteredReports.length}
+            onReset={() => {
+              setSearch('');
+              setRadiologistFilter('All');
+              setDateFrom('');
+              setDateTo('');
             }}
           />
 
@@ -683,7 +771,7 @@ export function DoctorTestReportsPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {reports.map((r) => (
+                {filteredReports.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700} color="primary.main">

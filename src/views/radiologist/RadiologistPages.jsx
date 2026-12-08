@@ -44,12 +44,34 @@ import StatusChip from '@/components/StatusChip';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
 export function RadiologistDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
-  useEffect(() => { api.get('/dashboard/summary').then((res) => setData(res.data)); }, []);
+  const [orders, setOrders] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [priorityFilter, setPriorityFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  useEffect(() => {
+    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]).then(([sumRes, ordRes]) => {
+      setData(sumRes.data);
+      setOrders(ordRes.data.orders || []);
+    });
+  }, []);
+
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { status: statusFilter, priority: priorityFilter } },
+    {
+      getDateValue: (o) => o.created_at,
+      selectGetters: { status: (o) => o.report_status || o.scan_status },
+    }
+  );
 
   return (
     <Box>
@@ -64,13 +86,77 @@ export function RadiologistDashboardPage() {
         }
       />
       {data && (
-        <Grid container spacing={2.5}>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Assigned to Me" value={data.assignedToMe || 0} icon={<AssignmentIndIcon />} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="My Draft Reports" value={data.draftReports || 0} icon={<DraftsIcon />} color="warning.main" /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Finalized Reports" value={data.finalizedReports || 0} subtitle={`Center total: ${data.totalFinalized || 0}`} icon={<FactCheckIcon />} color="success.main" /></Grid>
+        <Grid container spacing={2.5} sx={{ mb: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Assigned to Me" value={data.assignedToMe || 0} icon={<AssignmentIndIcon />} onClick={() => router.push('/radiologist/assigned')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" onClick={() => router.push('/radiologist/ready')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="My Draft Reports" value={data.draftReports || 0} icon={<DraftsIcon />} color="warning.main" onClick={() => router.push('/radiologist/draft-reports')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Finalized Reports" value={data.finalizedReports || 0} subtitle={`Center total: ${data.totalFinalized || 0}`} icon={<FactCheckIcon />} color="success.main" onClick={() => router.push('/radiologist/finalized-reports')} /></Grid>
         </Grid>
       )}
+
+      <Card>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>Patient Reporting Queue</Typography>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Order ID, or diagnostic test..."
+            selectFilters={[
+              {
+                key: 'status',
+                label: 'Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: buildUniqueOptions(orders, (o) => o.report_status || o.scan_status, 'All Statuses'),
+              },
+              {
+                key: 'priority',
+                label: 'Priority',
+                value: priorityFilter,
+                onChange: setPriorityFilter,
+                options: [
+                  { value: 'All', label: 'All Priorities' },
+                  { value: 'STAT', label: 'STAT' },
+                  { value: 'Urgent', label: 'Urgent' },
+                  { value: 'Routine', label: 'Routine' },
+                ],
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
+          <TableContainer>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Imaging</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableBody>
+                {filteredOrders.slice(0, 15).map((o) => (
+                  <TableRow key={o.id} hover>
+                    <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
+                    <TableCell><OrderedTestsList orderedTests={o.ordered_tests} fallbackTitle={o.test_title_snapshot} fallbackIds={o.test_id_snapshot} compact /></TableCell>
+                    <TableCell><StatusChip status={o.priority} /></TableCell>
+                    <TableCell>{o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}</TableCell>
+                    <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                        {o.study_db_id && <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => router.push(`/radiologist/dicom-viewer?studyId=${o.study_db_id}`)}>Images</Button>}
+                        <Button size="small" variant="contained" startIcon={<EditNoteIcon />} onClick={() => router.push(`/radiologist/report-editor?orderId=${o.id}`)}>Report</Button>
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {filteredOrders.length === 0 && (
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patients in reporting queue.</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </CardContent>
+      </Card>
     </Box>
   );
 }
@@ -79,6 +165,11 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const router = useRouter();
   const [orders, setOrders] = useState([]);
   const [archives, setArchives] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [priorityFilter, setPriorityFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     if (mode === 'downloads') {
@@ -92,16 +183,32 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   }, [mode]);
 
   if (mode === 'downloads') {
+    const filteredArchives = filterPatientRecords(
+      archives,
+      { search, dateFrom, dateTo },
+      { getDateValue: (a) => a.created_at }
+    );
     return (
       <Box>
         <PageHeader title="Image Downloads (ZIP Archives)" subtitle="Download verified Hitachi CT study packages for workstation review" />
         <Card>
           <CardContent>
+            <PatientFilterBar
+              search={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search patient name, Patient ID, Archive ID, or test..."
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              onDateFromChange={setDateFrom}
+              onDateToChange={setDateTo}
+              totalCount={archives.length}
+              filteredCount={filteredArchives.length}
+            />
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow><TableCell>Archive ID</TableCell><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Files / Size</TableCell><TableCell>Created</TableCell><TableCell align="right">Download</TableCell></TableRow></TableHead>
                 <TableBody>
-                  {archives.map((a) => (
+                  {filteredArchives.map((a) => (
                     <TableRow key={a.id} hover>
                       <TableCell><strong>{a.archive_id}</strong></TableCell>
                       <TableCell>{a.patient_name || '—'} ({a.patient_id || '—'})</TableCell>
@@ -116,6 +223,9 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                       <TableCell align="right"><Button size="small" variant="contained" startIcon={<DownloadIcon />} href={getAuthFileUrl(`/dicom/archives/${a.id}/download`)}>Download ZIP</Button></TableCell>
                     </TableRow>
                   ))}
+                  {filteredArchives.length === 0 && (
+                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No archives matching filter.</TableCell></TableRow>
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -131,17 +241,58 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
     queue: ['Radiology Reporting Queue', 'Review associated Hitachi CT imaging studies and author reports'],
   };
   const [title, subtitle] = titles[mode] || titles.queue;
+  const filteredOrders = filterPatientRecords(
+    orders,
+    { search, dateFrom, dateTo, selects: { status: statusFilter, priority: priorityFilter } },
+    {
+      getDateValue: (o) => o.created_at,
+      selectGetters: { status: (o) => o.report_status || o.scan_status },
+    }
+  );
 
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Order ID, or diagnostic test..."
+            selectFilters={[
+              {
+                key: 'status',
+                label: 'Status',
+                value: statusFilter,
+                onChange: setStatusFilter,
+                options: buildUniqueOptions(orders, (o) => o.report_status || o.scan_status, 'All Statuses'),
+              },
+              {
+                key: 'priority',
+                label: 'Priority',
+                value: priorityFilter,
+                onChange: setPriorityFilter,
+                options: [
+                  { value: 'All', label: 'All Priorities' },
+                  { value: 'STAT', label: 'STAT' },
+                  { value: 'Urgent', label: 'Urgent' },
+                  { value: 'Routine', label: 'Routine' },
+                ],
+                md: 2,
+              },
+            ]}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={orders.length}
+            filteredCount={filteredOrders.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Imaging</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {orders.map((o) => (
+                {filteredOrders.map((o) => (
                   <TableRow key={o.id} hover>
                     <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
                     <TableCell>
@@ -164,7 +315,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                     </TableCell>
                   </TableRow>
                 ))}
-                {orders.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies waiting in this queue.</TableCell></TableRow>}
+                {filteredOrders.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies matching filter.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
@@ -443,6 +594,10 @@ export function ReportEditorPage() {
 export function RadiologistReportsListPage({ mode = 'history' }) {
   const router = useRouter();
   const [reports, setReports] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   const load = useCallback(async () => {
     const params = {};
@@ -460,17 +615,50 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
     history: ['Report History', 'Complete clinical reporting archive'],
   };
   const [title, subtitle] = titles[mode] || titles.history;
+  const filteredReports = filterPatientRecords(
+    reports,
+    { search, dateFrom, dateTo, selects: { status: statusFilter } },
+    { getDateValue: (r) => r.updated_at || r.finalized_at || r.created_at }
+  );
 
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
       <Card>
         <CardContent>
+          <PatientFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search patient name, Patient ID, Report ID, Order ID, or test..."
+            selectFilters={
+              mode === 'history'
+                ? [
+                    {
+                      key: 'status',
+                      label: 'Report Status',
+                      value: statusFilter,
+                      onChange: setStatusFilter,
+                      options: [
+                        { value: 'All', label: 'All Statuses' },
+                        { value: 'Draft', label: 'Draft' },
+                        { value: 'Finalized', label: 'Finalized' },
+                      ],
+                    },
+                  ]
+                : []
+            }
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onDateFromChange={setDateFrom}
+            onDateToChange={setDateTo}
+            totalCount={reports.length}
+            filteredCount={filteredReports.length}
+          />
           <TableContainer>
             <Table size="small">
               <TableHead><TableRow><TableCell>Report ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Impression</TableCell><TableCell>Status</TableCell><TableCell>Updated</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
               <TableBody>
-                {reports.map((r) => (
+                {filteredReports.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell><strong>{r.report_id}</strong></TableCell>
                     <TableCell>{r.patient_name} ({r.patient_id})</TableCell>
@@ -487,7 +675,7 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
                     <TableCell align="right"><Button size="small" variant={r.status === 'Draft' ? 'contained' : 'outlined'} onClick={() => router.push(`/radiologist/report-editor?orderId=${r.order_db_id}`)}>{r.status === 'Draft' ? 'Continue' : 'View'}</Button></TableCell>
                   </TableRow>
                 ))}
-                {reports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports found.</TableCell></TableRow>}
+                {filteredReports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports matching filter.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
