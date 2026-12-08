@@ -36,6 +36,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import LinkIcon from '@mui/icons-material/Link';
 import api, { getAuthFileUrl } from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -267,6 +268,10 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 
 export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [studies, setStudies] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [matchStudy, setMatchStudy] = useState(null);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [matching, setMatching] = useState(false);
   const [previewStudy, setPreviewStudy] = useState(null);
   const [previewPage, setPreviewPage] = useState(0);
   const [previewImagesOnly, setPreviewImagesOnly] = useState(true);
@@ -279,6 +284,33 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   }, [mode]);
 
   useEffect(() => { load(); }, [load]);
+
+  const openMatchDialog = async (study) => {
+    setMatchStudy(study);
+    setSelectedOrderId('');
+    try {
+      const ordRes = await api.get('/patients/orders');
+      setOrders(ordRes.data.orders || []);
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to load registered patient orders.', severity: 'error' });
+    }
+  };
+
+  const handleLinkToPatient = async () => {
+    if (!matchStudy || !selectedOrderId) return;
+    setMatching(true);
+    try {
+      const res = await api.patch(`/dicom/studies/${matchStudy.id}/match`, { order_db_id: Number(selectedOrderId) });
+      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      setMatchStudy(null);
+      setSelectedOrderId('');
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to link study to patient.', severity: 'error' });
+    } finally {
+      setMatching(false);
+    }
+  };
 
   const openPreview = async (studyId) => {
     const res = await api.get(`/dicom/studies/${studyId}`);
@@ -341,9 +373,16 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                       {s.storage_status === 'Purged' ? (
                         <StatusChip status="Purged" />
                       ) : (
-                        <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                        <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
+                          {s.match_status !== 'Matched' && (
+                            <Button size="small" variant="contained" color="primary" startIcon={<LinkIcon />} onClick={() => openMatchDialog(s)}>
+                              Link Patient
+                            </Button>
+                          )}
                           <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
-                          {s.verification_status !== 'Verified' && <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>}
+                          {s.match_status === 'Matched' && s.verification_status !== 'Verified' && (
+                            <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>
+                          )}
                           {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
                         </Stack>
                       )}
@@ -413,12 +452,67 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPreviewStudy(null)}>Close</Button>
-          {previewStudy?.study && (
+          {previewStudy?.study && previewStudy.study.match_status !== 'Matched' && (
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<LinkIcon />}
+              onClick={() => {
+                const st = previewStudy.study;
+                setPreviewStudy(null);
+                openMatchDialog(st);
+              }}
+            >
+              Link to Patient First
+            </Button>
+          )}
+          {previewStudy?.study && previewStudy.study.match_status === 'Matched' && (
             <>
               <Button color="error" onClick={() => handleVerify(previewStudy.study.id, 'Rejected')}>Reject</Button>
               <Button variant="contained" color="success" onClick={() => handleVerify(previewStudy.study.id, 'Verified')}>Verify Images</Button>
             </>
           )}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(matchStudy)} onClose={() => setMatchStudy(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Link DICOM Study to Registered Patient</DialogTitle>
+        <DialogContent dividers>
+          {matchStudy && (
+            <Stack spacing={2}>
+              <Alert severity="info">
+                <strong>DICOM Study:</strong> {matchStudy.patient_name_dicom || 'Unknown'} · ID: {matchStudy.patient_id_dicom || '—'} · Acc: {matchStudy.accession_number || '—'} · {matchStudy.study_description || 'CT Study'}
+              </Alert>
+              <SearchableSelect
+                label="Select Registered Patient & Test Order"
+                placeholder="Search by patient name, Patient ID, Order ID, or test..."
+                value={selectedOrderId}
+                onChange={(val) => setSelectedOrderId(val)}
+                clearable
+                options={orders.map((o) => ({
+                  value: o.id,
+                  label: `${o.order_id} — ${o.patient_name} (${o.patient_id})`,
+                  sublabel: `${o.test_title_snapshot || '—'} · Acc: ${o.accession_number || '—'} · ${o.scan_status}`,
+                }))}
+              />
+              {orders.length === 0 && (
+                <Typography variant="caption" color="warning.main">
+                  No registered patient orders found yet. Please register the patient in Reception first, then link this study.
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setMatchStudy(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            startIcon={<LinkIcon />}
+            onClick={handleLinkToPatient}
+            disabled={!selectedOrderId || matching}
+          >
+            {matching ? 'Linking...' : 'Confirm Link'}
+          </Button>
         </DialogActions>
       </Dialog>
 
