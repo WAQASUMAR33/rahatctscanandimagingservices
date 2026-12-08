@@ -111,22 +111,57 @@ export default function BrandingManagementPage() {
     }
   };
 
+  const compressLogoToDataUrl = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read selected logo file.'));
+      reader.onload = () => {
+        const rawDataUrl = String(reader.result || '');
+        // Keep SVG and small files (< 150 KB) untouched to preserve vector / crisp quality
+        if (file.type === 'image/svg+xml' || file.size <= 150 * 1024) {
+          resolve({ dataUrl: rawDataUrl, mimeType: file.type || 'image/png' });
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve({ dataUrl: rawDataUrl, mimeType: file.type || 'image/png' });
+        img.onload = () => {
+          const maxW = 600;
+          const maxH = 300;
+          let { width, height } = img;
+          const ratio = Math.min(maxW / width, maxH / height, 1);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const outMime = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+          resolve({ dataUrl: canvas.toDataURL(outMime, 0.9), mimeType: outMime });
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+
   const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingLogo(true);
     try {
-      const fd = new FormData();
-      fd.append('branding_password', verifiedPassword);
-      fd.append('logo', file);
-      const res = await api.post('/branding/logo', fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+      const { dataUrl, mimeType } = await compressLogoToDataUrl(file);
+      const res = await api.post('/branding/logo', {
+        branding_password: verifiedPassword,
+        file_name: file.name || 'hospital_logo.png',
+        mime_type: mimeType,
+        data_base64: dataUrl,
       });
       setBranding(res.data.branding);
       setGlobalBranding(res.data.branding);
       setSnackbar({ open: true, message: res.data.message, severity: 'success' });
     } catch (err) {
-      setSnackbar({ open: true, message: err.response?.data?.message || 'Logo upload failed.', severity: 'error' });
+      setSnackbar({ open: true, message: err.response?.data?.message || err.message || 'Logo upload failed.', severity: 'error' });
     } finally {
       setUploadingLogo(false);
       e.target.value = '';
@@ -273,8 +308,8 @@ export default function BrandingManagementPage() {
                       </Box>
                       <Box sx={{ flex: 1 }}>
                         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                          Upload a transparent PNG, JPG, WEBP, or SVG logo (max 5 MB). This logo prints automatically at
-                          the top of every patient receipt and radiology report.
+                          Upload a transparent PNG, JPG, WEBP, GIF, or SVG logo (large images are automatically optimized for
+                          fast receipt &amp; report printing).
                         </Typography>
                         <Stack direction="row" spacing={1.2} flexWrap="wrap">
                           <Button

@@ -217,37 +217,75 @@ export async function POST(request, context) {
     return NextResponse.json({ verified: true, branding });
   }
 
-  // POST /api/branding/logo — upload hospital logo image (requires branding password)
+  // POST /api/branding/logo — upload hospital logo image (supports JSON base64 or multipart FormData; persists in MySQL for Vercel)
   if (slug.length === 1 && slug[0] === 'logo') {
     try {
-      const formData = await request.formData();
-      const pwd = String(formData.get('branding_password') || '');
-      if (!verifyBrandingPassword(pwd)) {
-        return NextResponse.json({ message: 'Invalid branding password.' }, { status: 403 });
+      const contentType = String(request.headers.get('content-type') || '').toLowerCase();
+      let pwd = '';
+      let buf = null;
+      let origName = 'hospital_logo.png';
+      let mimeType = 'image/png';
+
+      if (contentType.includes('application/json')) {
+        const body = await request.json().catch(() => ({}));
+        pwd = String(body.branding_password || '');
+        if (!verifyBrandingPassword(pwd)) {
+          return NextResponse.json({ message: 'Invalid branding password.' }, { status: 403 });
+        }
+        const rawData = String(body.data_base64 || '').trim();
+        if (!rawData) {
+          return NextResponse.json({ message: 'Please select an image file to upload.' }, { status: 400 });
+        }
+        const match = rawData.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          mimeType = match[1];
+          buf = Buffer.from(match[2], 'base64');
+        } else {
+          mimeType = String(body.mime_type || 'image/png');
+          buf = Buffer.from(rawData, 'base64');
+        }
+        origName = String(body.file_name || 'hospital_logo.png');
+      } else {
+        const formData = await request.formData();
+        pwd = String(formData.get('branding_password') || '');
+        if (!verifyBrandingPassword(pwd)) {
+          return NextResponse.json({ message: 'Invalid branding password.' }, { status: 403 });
+        }
+        const file = formData.get('logo');
+        if (!file || typeof file.arrayBuffer !== 'function') {
+          return NextResponse.json({ message: 'Please select an image file to upload.' }, { status: 400 });
+        }
+        origName = file.name || 'hospital_logo.png';
+        mimeType = file.type || 'image/png';
+        buf = Buffer.from(await file.arrayBuffer());
       }
 
-      const file = formData.get('logo');
-      if (!file || typeof file.arrayBuffer !== 'function') {
-        return NextResponse.json({ message: 'Please select an image file to upload.' }, { status: 400 });
-      }
-
-      const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'image/gif'];
-      if (file.type && !allowedTypes.includes(file.type)) {
+      const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml', 'image/gif'];
+      if (mimeType && !allowedTypes.includes(mimeType.toLowerCase())) {
         return NextResponse.json(
-          { message: 'Unsupported logo format. Please upload PNG, JPG, WEBP, or SVG.' },
+          { message: 'Unsupported logo format. Please upload PNG, JPG, WEBP, GIF, or SVG.' },
           { status: 400 }
         );
       }
 
-      const buf = Buffer.from(await file.arrayBuffer());
+      if (!buf || buf.length === 0) {
+        return NextResponse.json({ message: 'Uploaded logo image is empty.' }, { status: 400 });
+      }
       if (buf.length > 3 * 1024 * 1024) {
         return NextResponse.json({ message: 'Logo image must be smaller than 3 MB.' }, { status: 400 });
       }
 
-      const origExt = path.extname(file.name || '').toLowerCase() || '.png';
+      const extFromMime = {
+        'image/png': '.png',
+        'image/jpeg': '.jpg',
+        'image/jpg': '.jpg',
+        'image/webp': '.webp',
+        'image/svg+xml': '.svg',
+        'image/gif': '.gif',
+      };
+      const origExt = path.extname(origName).toLowerCase() || extFromMime[mimeType.toLowerCase()] || '.png';
       const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif'].includes(origExt) ? origExt : '.png';
       const fileName = `hospital_logo_${Date.now()}${safeExt}`;
-      const mimeType = file.type || 'image/png';
 
       // Persist logo in MySQL so it works permanently on Vercel serverless & local environments
       await ensureBrandingLogoColumn();
@@ -275,7 +313,10 @@ export async function POST(request, context) {
       return NextResponse.json({ message: 'Hospital logo uploaded successfully.', branding });
     } catch (err) {
       console.error('[Branding] Logo upload error:', err);
-      return NextResponse.json({ message: 'Failed to upload hospital logo.' }, { status: 500 });
+      return NextResponse.json(
+        { message: `Failed to upload hospital logo: ${err.message || 'Server error'}` },
+        { status: 500 }
+      );
     }
   }
 

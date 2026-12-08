@@ -381,7 +381,7 @@ CREATE TABLE IF NOT EXISTS `activity_logs` (
 
 CREATE TABLE IF NOT EXISTS `system_settings` (
   `setting_key` VARCHAR(100) NOT NULL,
-  `setting_value` TEXT NULL,
+  `setting_value` MEDIUMTEXT NULL,
   `category` VARCHAR(60) NOT NULL DEFAULT 'General',
   `description` VARCHAR(255) NULL,
   `updated_by` INT UNSIGNED NULL,
