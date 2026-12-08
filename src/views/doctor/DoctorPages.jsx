@@ -415,9 +415,12 @@ export function DoctorDicomImagesPage() {
       });
   }, [selectedId]);
 
-  const files = studyDetail?.files || [];
+  const allFiles = studyDetail?.files || [];
+  const imageFiles = allFiles.filter((f) => (f.mime_type || '').startsWith('image/'));
+  const files = imageFiles.length > 0 ? imageFiles : allFiles;
   const currentFile = files[sliceIndex] || null;
   const isImage = currentFile && (currentFile.mime_type || '').startsWith('image/');
+  const currentFileUrl = currentFile ? (currentFile.signed_url || getAuthFileUrl(`/dicom/files/${currentFile.id}`)) : '';
   const latestArchive = studyDetail?.archives?.[0] || null;
 
   return (
@@ -545,7 +548,7 @@ export function DoctorDicomImagesPage() {
                   isImage ? (
                     <Box
                       component="img"
-                      src={getAuthFileUrl(`/dicom/files/${currentFile.id}`)}
+                      src={currentFileUrl}
                       alt={currentFile.original_name}
                       sx={{
                         maxWidth: '100%',
@@ -565,7 +568,7 @@ export function DoctorDicomImagesPage() {
                       <Button
                         variant="contained"
                         startIcon={<DownloadIcon />}
-                        href={getAuthFileUrl(`/dicom/files/${currentFile.id}`)}
+                        href={currentFileUrl}
                       >
                         Download DICOM Slice
                       </Button>

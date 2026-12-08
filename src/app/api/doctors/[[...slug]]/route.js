@@ -10,6 +10,7 @@ import {
 import { generateSequentialId, previewNextDoctorId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
+import { buildHostingerSignedUrl } from '@/lib/storage/dicomStorage';
 import { logActivity } from '@/lib/utils/auditLogger';
 
 export const runtime = 'nodejs';
@@ -245,8 +246,33 @@ export async function GET(request, context) {
           pool.query('SELECT * FROM zip_archives WHERE study_db_id = ? ORDER BY id DESC', [studyId]),
         ]);
 
+        const enrichedFiles = files.map((f) => {
+          if (study.storage_provider === 'hostinger' && study.storage_status !== 'Purged') {
+            const isImage = (f.mime_type || '').startsWith('image/');
+            try {
+              return {
+                ...f,
+                signed_url: buildHostingerSignedUrl(
+                  'download.php',
+                  {
+                    action: 'download',
+                    path: f.file_path,
+                    mime: f.mime_type || 'application/octet-stream',
+                    filename: f.original_name || f.file_name,
+                    inline: isImage ? '1' : '0',
+                  },
+                  900
+                ),
+              };
+            } catch {
+              return f;
+            }
+          }
+          return f;
+        });
+
         await attachOrderTests([study], 'order_db_id', { includeFees: false });
-        return NextResponse.json({ study, files, archives });
+        return NextResponse.json({ study, files: enrichedFiles, archives });
       } catch (err) {
         console.error('[Doctors Portal] Study detail error:', err);
         return NextResponse.json({ message: 'Failed to load DICOM study details.' }, { status: 500 });

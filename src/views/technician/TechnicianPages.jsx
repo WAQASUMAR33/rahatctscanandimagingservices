@@ -268,6 +268,8 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [studies, setStudies] = useState([]);
   const [previewStudy, setPreviewStudy] = useState(null);
+  const [previewPage, setPreviewPage] = useState(0);
+  const [previewImagesOnly, setPreviewImagesOnly] = useState(true);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -280,6 +282,10 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
 
   const openPreview = async (studyId) => {
     const res = await api.get(`/dicom/studies/${studyId}`);
+    const files = res.data?.files || [];
+    const hasImages = files.some((f) => (f.mime_type || '').startsWith('image/'));
+    setPreviewImagesOnly(hasImages);
+    setPreviewPage(0);
     setPreviewStudy(res.data);
   };
 
@@ -354,25 +360,56 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
       <Dialog open={Boolean(previewStudy)} onClose={() => setPreviewStudy(null)} maxWidth="md" fullWidth>
         <DialogTitle>Inspect Hitachi CT Study</DialogTitle>
         <DialogContent dividers>
-          {previewStudy && (
-            <Grid container spacing={2}>
-              {(previewStudy.files || []).map((f) => {
-                const isImg = (f.mime_type || '').startsWith('image/');
-                return (
-                  <Grid key={f.id} size={{ xs: 12, sm: 4 }}>
-                    <Card variant="outlined"><CardContent sx={{ p: 1.5 }}>
-                      {isImg ? (
-                        <Box component="img" src={getAuthFileUrl(`/dicom/files/${f.id}`)} alt={f.original_name} sx={{ width: '100%', height: 160, objectFit: 'contain', bgcolor: '#000', borderRadius: 0 }} />
-                      ) : (
-                        <Box sx={{ height: 160, bgcolor: '#0f172a', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 0 }}><Typography variant="caption">DICOM Slice #{f.slice_number}</Typography></Box>
-                      )}
-                      <Typography variant="caption" noWrap display="block" sx={{ mt: 1 }}>{f.original_name} ({formatBytes(f.file_size)})</Typography>
-                    </CardContent></Card>
-                  </Grid>
-                );
-              })}
-            </Grid>
-          )}
+          {previewStudy && (() => {
+            const allFiles = previewStudy.files || [];
+            const imageFiles = allFiles.filter((f) => (f.mime_type || '').startsWith('image/'));
+            const filtered = previewImagesOnly && imageFiles.length > 0 ? imageFiles : allFiles;
+            const pageSize = 12;
+            const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+            const safePage = Math.min(previewPage, totalPages - 1);
+            const pageFiles = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+            return (
+              <Box>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Showing {pageFiles.length} of {filtered.length} {previewImagesOnly && imageFiles.length > 0 ? 'preview image(s)' : 'total file(s)'} (Page {safePage + 1} / {totalPages})
+                  </Typography>
+                  <Stack direction="row" spacing={1}>
+                    {imageFiles.length > 0 && imageFiles.length < allFiles.length && (
+                      <Button size="small" variant="outlined" onClick={() => { setPreviewImagesOnly((v) => !v); setPreviewPage(0); }}>
+                        {previewImagesOnly ? `Show All (${allFiles.length})` : `Previews Only (${imageFiles.length})`}
+                      </Button>
+                    )}
+                    <Button size="small" variant="outlined" disabled={safePage <= 0} onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}>
+                      Prev 12
+                    </Button>
+                    <Button size="small" variant="outlined" disabled={safePage >= totalPages - 1} onClick={() => setPreviewPage((p) => Math.min(totalPages - 1, p + 1))}>
+                      Next 12
+                    </Button>
+                  </Stack>
+                </Stack>
+                <Grid container spacing={2}>
+                  {pageFiles.map((f) => {
+                    const isImg = (f.mime_type || '').startsWith('image/');
+                    const fileUrl = f.signed_url || getAuthFileUrl(`/dicom/files/${f.id}`);
+                    return (
+                      <Grid key={f.id} size={{ xs: 12, sm: 4 }}>
+                        <Card variant="outlined"><CardContent sx={{ p: 1.5 }}>
+                          {isImg ? (
+                            <Box component="img" loading="lazy" src={fileUrl} alt={f.original_name} sx={{ width: '100%', height: 160, objectFit: 'contain', bgcolor: '#000', borderRadius: 0 }} />
+                          ) : (
+                            <Box sx={{ height: 160, bgcolor: '#0f172a', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 0 }}><Typography variant="caption">DICOM Slice #{f.slice_number}</Typography></Box>
+                          )}
+                          <Typography variant="caption" noWrap display="block" sx={{ mt: 1 }}>{f.original_name} ({formatBytes(f.file_size)})</Typography>
+                        </CardContent></Card>
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              </Box>
+            );
+          })()}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPreviewStudy(null)}>Close</Button>

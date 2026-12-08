@@ -202,9 +202,12 @@ export function DicomViewerPage() {
     });
   }, [selectedId]);
 
-  const files = studyDetail?.files || [];
+  const allFiles = studyDetail?.files || [];
+  const imageFiles = allFiles.filter((f) => (f.mime_type || '').startsWith('image/'));
+  const files = imageFiles.length > 0 ? imageFiles : allFiles;
   const currentFile = files[sliceIndex] || null;
   const isImage = currentFile && (currentFile.mime_type || '').startsWith('image/');
+  const currentFileUrl = currentFile ? (currentFile.signed_url || getAuthFileUrl(`/dicom/files/${currentFile.id}`)) : '';
 
   return (
     <Box>
@@ -267,12 +270,12 @@ export function DicomViewerPage() {
                 </Box>
               ) : currentFile ? (
                 isImage ? (
-                  <Box component="img" src={getAuthFileUrl(`/dicom/files/${currentFile.id}`)} alt={currentFile.original_name} sx={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${zoom / 100})`, filter: `brightness(${brightness}%) contrast(${contrast}%) ${invert ? 'invert(1)' : ''}` }} />
+                  <Box component="img" src={currentFileUrl} alt={currentFile.original_name} sx={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${zoom / 100})`, filter: `brightness(${brightness}%) contrast(${contrast}%) ${invert ? 'invert(1)' : ''}` }} />
                 ) : (
                   <Box sx={{ textAlign: 'center', p: 4 }}>
                     <Typography variant="h6" color="#38bdf8" gutterBottom>Raw DICOM File (.dcm) Loaded</Typography>
                     <Typography variant="body2" color="#94a3b8" sx={{ mb: 2 }}>{currentFile.original_name} ({formatBytes(currentFile.file_size)})</Typography>
-                    <Button variant="contained" startIcon={<DownloadIcon />} href={getAuthFileUrl(`/dicom/files/${currentFile.id}`)}>Download DICOM Slice</Button>
+                    <Button variant="contained" startIcon={<DownloadIcon />} href={currentFileUrl}>Download DICOM Slice</Button>
                   </Box>
                 )
               ) : <Typography color="#94a3b8">No imaging study slices selected.</Typography>}

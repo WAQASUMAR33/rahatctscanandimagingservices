@@ -49,6 +49,12 @@ function verifyBrandingPassword(candidate) {
 }
 
 let settingValueWidened = false;
+const BRANDING_CACHE_TTL_MS = 5 * 60 * 1000;
+const globalForBranding = globalThis;
+function clearBrandingCache() {
+  globalForBranding.__rcscBrandingCache = null;
+}
+
 async function ensureBrandingLogoColumn() {
   if (settingValueWidened) return;
   try {
@@ -63,7 +69,11 @@ async function ensureBrandingLogoColumn() {
   }
 }
 
-async function loadBrandingFromDb() {
+async function loadBrandingFromDb({ bypassCache = false } = {}) {
+  const cached = globalForBranding.__rcscBrandingCache;
+  if (!bypassCache && cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
   const dbKeys = [
     ...BRANDING_KEYS.map((k) => `branding_${k}`),
     'branding_logo_mime',
@@ -100,10 +110,12 @@ async function loadBrandingFromDb() {
     logoExists = full.startsWith(BRANDING_DIR) && fs.existsSync(full);
   }
 
-  return {
+  const result = {
     ...branding,
     logo_url: logoExists ? `/api/branding/logo?v=${encodeURIComponent(branding.logo_file || 'db')}` : '',
   };
+  globalForBranding.__rcscBrandingCache = { value: result, expiresAt: Date.now() + BRANDING_CACHE_TTL_MS };
+  return result;
 }
 
 async function upsertSetting(key, value, description, userId) {
@@ -309,7 +321,8 @@ export async function POST(request, context) {
         entityId: fileName,
       });
 
-      const branding = await loadBrandingFromDb();
+      clearBrandingCache();
+      const branding = await loadBrandingFromDb({ bypassCache: true });
       return NextResponse.json({ message: 'Hospital logo uploaded successfully.', branding });
     } catch (err) {
       console.error('[Branding] Logo upload error:', err);

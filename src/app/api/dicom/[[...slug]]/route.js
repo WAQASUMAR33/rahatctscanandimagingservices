@@ -209,8 +209,35 @@ export async function GET(request, context) {
         pool.query('SELECT * FROM zip_archives WHERE study_db_id = ? ORDER BY id DESC', [id]),
         pool.query('SELECT * FROM drive_uploads WHERE study_db_id = ? ORDER BY id DESC', [id]),
       ]);
+
+      // Pre-sign direct Hostinger URLs (15 min TTL) so viewing 361+ CT slices makes ZERO extra DB connections!
+      const enrichedFiles = files.map((f) => {
+        if (study.storage_provider === 'hostinger' && study.storage_status !== 'Purged') {
+          const isImage = (f.mime_type || '').startsWith('image/');
+          try {
+            return {
+              ...f,
+              signed_url: buildHostingerSignedUrl(
+                'download.php',
+                {
+                  action: 'download',
+                  path: f.file_path,
+                  mime: f.mime_type || 'application/octet-stream',
+                  filename: f.original_name || f.file_name,
+                  inline: isImage ? '1' : '0',
+                },
+                900
+              ),
+            };
+          } catch {
+            return f;
+          }
+        }
+        return f;
+      });
+
       await attachOrderTests([study], 'order_db_id', { includeFees: false });
-      return NextResponse.json({ study, files, archives, uploads });
+      return NextResponse.json({ study, files: enrichedFiles, archives, uploads });
     } catch (err) {
       console.error('[DICOM] Study detail error:', err);
       return NextResponse.json({ message: 'Failed to load study details.' }, { status: 500 });
