@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   Button,
+  CircularProgress,
   Divider,
   IconButton,
   Menu,
@@ -44,7 +45,7 @@ import KeyboardIcon from '@mui/icons-material/Keyboard';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import HdIcon from '@mui/icons-material/Hd';
-import { getAuthFileUrl } from '@/services/api';
+import api, { getAuthFileUrl } from '@/services/api';
 import { useBranding } from '@/context/BrandingContext';
 import { formatBytes, formatDateTime } from '@/utils/format';
 import {
@@ -221,6 +222,9 @@ export default function RadiantDicomViewer({
   const [selectedSeriesKey, setSelectedSeriesKey] = useState('ALL');
   const [huMode, setHuMode] = useState(false);
   const [fovCalibrated, setFovCalibrated] = useState(false);
+  const [preparingZip, setPreparingZip] = useState(false);
+  const [generatedArchive, setGeneratedArchive] = useState(null);
+  const [zipError, setZipError] = useState('');
 
   const files = useMemo(() => {
     if (selectedSeriesKey === 'ALL' || seriesList.length <= 1) return baseFiles;
@@ -325,6 +329,8 @@ export default function RadiantDicomViewer({
   useEffect(() => {
     setSelectedSeriesKey('ALL');
     setFovCalibrated(false);
+    setGeneratedArchive(null);
+    setZipError('');
     huCacheRef.current.clear();
   }, [study?.id]);
 
@@ -571,8 +577,36 @@ export default function RadiantDicomViewer({
     }
   }, []);
 
-  const latestArchive = archives[0] || null;
+  const latestArchive = generatedArchive || archives.find((a) => a.storage_status !== 'Purged') || null;
   const activePresetObj = CT_WINDOW_PRESETS.find((p) => p.id === activeVp.preset) || null;
+
+  const handleDownloadStudyZip = async () => {
+    if (!study?.id || study.storage_status === 'Purged' || preparingZip) return;
+    setZipError('');
+
+    // If an active ZIP archive already exists, trigger instant download
+    if (latestArchive?.id && latestArchive.storage_status !== 'Purged') {
+      window.location.href = getAuthFileUrl(`/dicom/archives/${latestArchive.id}/download`);
+      return;
+    }
+
+    // Otherwise generate the complete study ZIP on the server and download automatically
+    setPreparingZip(true);
+    try {
+      const res = await api.post(`/dicom/studies/${study.id}/zip`);
+      const archive = res.data?.archive;
+      if (archive?.id) {
+        setGeneratedArchive(archive);
+        window.location.href = getAuthFileUrl(`/dicom/archives/${archive.id}/download`);
+      } else {
+        setZipError('ZIP archive could not be prepared.');
+      }
+    } catch (err) {
+      setZipError(err.response?.data?.message || 'Failed to prepare study ZIP archive.');
+    } finally {
+      setPreparingZip(false);
+    }
+  };
 
   // Slice chunk for left thumbnail strip
   const chunkStart = thumbChunk * THUMBS_PER_CHUNK;
@@ -652,22 +686,45 @@ export default function RadiantDicomViewer({
               Raw .DCM
             </Button>
           )}
-          {latestArchive && latestArchive.storage_status !== 'Purged' && (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<FolderZipIcon sx={{ fontSize: 16 }} />}
-              href={getAuthFileUrl(`/dicom/archives/${latestArchive.id}/download`)}
-              sx={{
-                borderRadius: 0,
-                fontSize: '0.75rem',
-                color: '#cbd5e1',
-                borderColor: '#334155',
-                '&:hover': { borderColor: '#38bdf8', color: '#f8fafc', bgcolor: 'rgba(56,189,248,0.1)' },
-              }}
+          {study && allFiles.length > 0 && study.storage_status !== 'Purged' && (
+            <Tooltip
+              title={
+                zipError
+                  ? zipError
+                  : latestArchive
+                    ? `Download complete scan ZIP (${latestArchive.file_count || allFiles.length} files${latestArchive.file_size ? ` · ${formatBytes(latestArchive.file_size)}` : ''})`
+                    : `Package and download all ${allFiles.length} study files (.dcm + images) as a ZIP archive`
+              }
+              arrow
             >
-              Study ZIP
-            </Button>
+              <span>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={preparingZip}
+                  startIcon={
+                    preparingZip ? (
+                      <CircularProgress size={14} sx={{ color: '#38bdf8' }} />
+                    ) : (
+                      <FolderZipIcon sx={{ fontSize: 16 }} />
+                    )
+                  }
+                  onClick={handleDownloadStudyZip}
+                  sx={{
+                    borderRadius: 0,
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    color: zipError ? '#fca5a5' : '#38bdf8',
+                    borderColor: zipError ? '#ef4444' : 'rgba(56, 189, 248, 0.55)',
+                    bgcolor: 'rgba(56, 189, 248, 0.08)',
+                    '&:hover': { borderColor: '#38bdf8', color: '#f8fafc', bgcolor: 'rgba(56,189,248,0.18)' },
+                    '&.Mui-disabled': { color: '#94a3b8', borderColor: '#334155' },
+                  }}
+                >
+                  {preparingZip ? 'Packaging ZIP...' : 'Download ZIP'}
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {headerRight}
         </Stack>

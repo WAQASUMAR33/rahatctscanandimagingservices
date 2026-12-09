@@ -1604,13 +1604,16 @@ export async function POST(request, context) {
     }
   }
 
-  // POST /api/dicom/studies/:id/zip
+  // POST /api/dicom/studies/:id/zip (Admin, Technician & Radiologist — reuses active ZIP or generates on-demand)
   if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'zip') {
-    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
     try {
       await ensureStorageRetentionSchema();
       const studyId = Number(slug[1]);
+      const reqBody = await request.json().catch(() => ({}));
+      const forceRegenerate = Boolean(reqBody?.forceRegenerate);
+
       const [[study]] = await pool.query(
         `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id, po.test_id_snapshot, po.test_title_snapshot
          FROM dicom_studies ds
@@ -1627,17 +1630,62 @@ export async function POST(request, context) {
         );
       }
 
-      const [files] = await pool.query('SELECT * FROM dicom_study_files WHERE study_db_id = ?', [studyId]);
+      // Reuse existing Active archive if already generated (instant 1-click download)
+      if (!forceRegenerate) {
+        const [[existingArchive]] = await pool.query(
+          `SELECT * FROM zip_archives
+           WHERE study_db_id = ? AND storage_status = 'Active' AND file_size > 0
+           ORDER BY id DESC LIMIT 1`,
+          [studyId]
+        );
+        if (existingArchive) {
+          return NextResponse.json({
+            reused: true,
+            message: `ZIP archive ${existingArchive.archive_id} is ready for download.`,
+            archive: existingArchive,
+            downloadUrl: `/api/dicom/archives/${existingArchive.id}/download`,
+          });
+        }
+      }
+
+      const [files] = await pool.query(
+        'SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY slice_number ASC, id ASC',
+        [studyId]
+      );
+      if (files.length === 0) {
+        return NextResponse.json({ message: 'This study has no uploaded files to package.' }, { status: 400 });
+      }
+
       const archiveId = await generateArchiveId();
-      const safePatient = (study.patient_id || 'UNMATCHED').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const rawLabel = [study.patient_name || study.patient_name_dicom || '', study.patient_id || study.patient_id_dicom || '']
+        .filter(Boolean)
+        .join('_') || 'CT_STUDY';
+      const safePatient = rawLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'STUDY';
       const zipDate = study.storage_date
         ? (typeof study.storage_date === 'string' ? study.storage_date.slice(0, 10) : getClinicDateString(study.storage_date))
         : getClinicDateString();
       const zipFileName = `${archiveId}_${safePatient}.zip`;
       const zipRelPath = path.posix.join('archives', zipDate, zipFileName);
 
+      // Deduplicate filenames inside the ZIP so every slice is preserved
+      const seenNames = new Map();
+      const preparedFiles = files.map((f, idx) => {
+        const baseOrig = (f.original_name || f.file_name || `file_${idx + 1}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+        const count = seenNames.get(baseOrig) || 0;
+        seenNames.set(baseOrig, count + 1);
+        let uniqueName = baseOrig;
+        if (count > 0) {
+          const dot = baseOrig.lastIndexOf('.');
+          uniqueName = dot > 0 ? `${baseOrig.slice(0, dot)}_${count}${baseOrig.slice(dot)}` : `${baseOrig}_${count}`;
+        }
+        return {
+          file_path: f.file_path,
+          original_name: uniqueName,
+        };
+      });
+
       const manifest = {
-        center: 'Rahat City Scan Center',
+        center: 'Rahat CT Scan & Imaging Services',
         archive_id: archiveId,
         generated_at: new Date().toISOString(),
         study_uid: study.study_uid,
@@ -1665,9 +1713,9 @@ export async function POST(request, context) {
             body: {
               archive_rel_path: zipRelPath,
               manifest,
-              files: files.map((f) => ({ file_path: f.file_path, original_name: f.original_name })),
+              files: preparedFiles,
             },
-            ttlSeconds: 180,
+            ttlSeconds: 300,
           }
         );
         zipSize = Number(remoteZip.file_size || 0);
@@ -1686,7 +1734,7 @@ export async function POST(request, context) {
 
           archive.append(JSON.stringify(manifest, null, 2), { name: 'study_manifest.json' });
 
-          for (const f of files) {
+          for (const f of preparedFiles) {
             const fp = path.resolve(UPLOADS_ROOT, f.file_path);
             if (fs.existsSync(fp)) {
               archive.file(fp, { name: `images/${f.original_name}` });
@@ -1716,10 +1764,18 @@ export async function POST(request, context) {
       });
 
       const [[createdArchive]] = await pool.query('SELECT * FROM zip_archives WHERE id = ?', [ins.insertId]);
-      return NextResponse.json({ message: `ZIP archive ${archiveId} generated successfully.`, archive: createdArchive }, { status: 201 });
+      return NextResponse.json(
+        {
+          reused: false,
+          message: `ZIP archive ${archiveId} generated successfully.`,
+          archive: createdArchive,
+          downloadUrl: `/api/dicom/archives/${createdArchive.id}/download`,
+        },
+        { status: 201 }
+      );
     } catch (err) {
       console.error('[DICOM] ZIP generation error:', err);
-      return NextResponse.json({ message: 'Failed to generate ZIP archive.' }, { status: 500 });
+      return NextResponse.json({ message: err.message || 'Failed to generate ZIP archive.' }, { status: 500 });
     }
   }
 
