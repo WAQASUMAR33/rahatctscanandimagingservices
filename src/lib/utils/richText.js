@@ -36,25 +36,33 @@ export function isRichHtml(value) {
   return BLOCK_OR_INLINE_TAG_RE.test(value);
 }
 
-/**
- * Strips HTML tags and decodes common entities into clean plain text.
- * Useful for table summary previews and empty-content validation.
- */
-export function stripHtmlToText(value = '') {
-  if (!value) return '';
-  return String(value)
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]+>/g, '')
+export function decodeHtmlEntities(str = '') {
+  return String(str)
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
-    .replace(/\u200B/g, '')
+    .replace(/&#x27;/gi, "'")
+    .replace(/\u00A0/g, ' ')
+    .replace(/\u200B/g, '');
+}
+
+/**
+ * Strips HTML tags and decodes common entities into clean plain text.
+ * Useful for table summary previews and empty-content validation.
+ */
+export function stripHtmlToText(value = '') {
+  if (!value) return '';
+  return decodeHtmlEntities(
+    String(value)
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]+>/g, '')
+  )
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -115,9 +123,9 @@ export function sanitizeRichHtml(value = '') {
   const trimmed = value.trim();
   if (!trimmed) return '';
 
-  // Legacy plain text report: preserve line breaks cleanly
+  // Legacy plain text report (or contentEditable single-line with &nbsp;): decode entities first so &nbsp; never renders literally
   if (!isRichHtml(trimmed)) {
-    return escapeHtml(trimmed).replace(/\r\n|\r|\n/g, '<br />');
+    return escapeHtml(decodeHtmlEntities(trimmed)).replace(/\r\n|\r|\n/g, '<br />');
   }
 
   // Strip dangerous container tags completely
@@ -148,11 +156,116 @@ export function toEditorHtml(value = '') {
   if (isRichHtml(str)) {
     return sanitizeRichHtml(str);
   }
-  const paragraphs = str
+  const decoded = decodeHtmlEntities(str);
+  const paragraphs = decoded
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((line) => (line.trim() ? `<p>${escapeHtml(line)}</p>` : '<p><br /></p>'));
   return paragraphs.join('');
+}
+
+/**
+ * Converts rich HTML (or legacy plain text) into structured text blocks for crisp A4 PDF generation.
+ * Preserves headings, bullet points, numbered lists, line breaks, and bold runs.
+ */
+export function htmlToPdfBlocks(value = '') {
+  if (!value || !String(value).trim()) return [];
+  const raw = String(value).trim();
+
+  if (!isRichHtml(raw)) {
+    return decodeHtmlEntities(raw)
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => {
+        const t = line.trim();
+        if (!t) return { type: 'spacer', text: '' };
+        if (/^[-•*]\s+/.test(t)) return { type: 'bullet', text: t.replace(/^[-•*]\s+/, '') };
+        return { type: 'paragraph', text: t };
+      });
+  }
+
+  const clean = sanitizeRichHtml(raw);
+  const blocks = [];
+
+  // Normalize block boundaries into tagged tokens
+  const withMarkers = clean
+    .replace(/<hr\s*\/?>/gi, '\n[[HR]]\n')
+    .replace(/<h([1-4])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _lvl, inner) => `\n[[H]]${inner}\n`)
+    .replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner) => {
+      let n = 0;
+      return inner.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, liInner) => {
+        n += 1;
+        return `\n[[OL:${n}]]${liInner}\n`;
+      });
+    })
+    .replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner) =>
+      inner.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, liInner) => `\n[[UL]]${liInner}\n`)
+    )
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, liInner) => `\n[[UL]]${liInner}\n`)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|blockquote|tr)>/gi, '\n')
+    .replace(/<(p|div|blockquote|tr)[^>]*>/gi, '');
+
+  const lines = withMarkers.split('\n');
+  for (const rawLine of lines) {
+    const trimmedLine = rawLine.trim();
+    if (!trimmedLine) continue;
+
+    if (trimmedLine === '[[HR]]') {
+      blocks.push({ type: 'hr', text: '' });
+      continue;
+    }
+
+    let type = 'paragraph';
+    let numPrefix = '';
+    let content = trimmedLine;
+
+    if (content.startsWith('[[H]]')) {
+      type = 'heading';
+      content = content.slice(5);
+    } else if (content.startsWith('[[UL]]')) {
+      type = 'bullet';
+      content = content.slice(6);
+    } else if (/^\[\[OL:(\d+)\]\]/.test(content)) {
+      const m = content.match(/^\[\[OL:(\d+)\]\]/);
+      type = 'numbered';
+      numPrefix = `${m[1]}. `;
+      content = content.slice(m[0].length);
+    }
+
+    // Detect if entire line is wrapped in <strong> or <b>
+    const isWholeBold = /^<(strong|b)[^>]*>[\s\S]*<\/\1>$/i.test(content.trim());
+    // Extract optional bold lead-in like "<strong>Lung parenchyma:</strong> Normal..."
+    const leadBoldMatch = !isWholeBold
+      ? content.trim().match(/^<(strong|b)[^>]*>([\s\S]*?)<\/\1>([\s\S]*)$/i)
+      : null;
+
+    const plainText = decodeHtmlEntities(content.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+    if (!plainText) continue;
+
+    if (leadBoldMatch) {
+      const lead = decodeHtmlEntities(leadBoldMatch[2].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+      const rest = decodeHtmlEntities(leadBoldMatch[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+      blocks.push({
+        type,
+        prefix: numPrefix,
+        leadBold: lead,
+        text: rest ? ` ${rest}` : '',
+        fullText: `${lead}${rest ? ` ${rest}` : ''}`,
+        bold: false,
+      });
+    } else {
+      blocks.push({
+        type,
+        prefix: numPrefix,
+        text: plainText,
+        fullText: plainText,
+        bold: isWholeBold || type === 'heading',
+      });
+    }
+  }
+
+  return blocks;
 }
 
 /**

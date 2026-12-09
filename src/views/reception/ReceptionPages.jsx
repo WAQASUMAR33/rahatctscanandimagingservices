@@ -55,15 +55,19 @@ import SearchableSelect from '@/components/SearchableSelect';
 import SearchableMultiSelect from '@/components/SearchableMultiSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
+import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
-import RichTextDisplay from '@/components/RichTextDisplay';
 import { useAuth } from '@/context/AuthContext';
 import {
   downloadPatientSlipPdf,
   openPatientSlipPdfTab,
   printPatientSlipPdf,
 } from '@/lib/pdf/patientSlipPdf';
-import { stripHtmlToText } from '@/lib/utils/richText';
+import {
+  downloadRadiologyReportPdf,
+  openRadiologyReportPdfTab,
+  printRadiologyReportPdf,
+} from '@/lib/pdf/radiologyReportPdf';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
@@ -1422,7 +1426,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   const handlePrint = async (report) => {
     try {
       await api.post(`/reports/${report.id}/print`);
-      window.print();
+      await printRadiologyReportPdf({ branding, report });
       load();
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Unable to log print.', severity: 'error' });
@@ -1584,61 +1588,33 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
       </Card>
 
       <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="md" fullWidth>
-        <DialogTitle className="no-print">Radiology Report — {viewReport?.report_id}</DialogTitle>
-        <DialogContent dividers>
-          {viewReport && (
-            <Box>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" justifyContent="center" sx={{ mb: 1.5, textAlign: { xs: 'center', sm: branding.logo_url ? 'left' : 'center' } }}>
-                {branding.logo_url && (
-                  <Box component="img" src={branding.logo_url} alt={branding.hospital_name || 'Hospital Logo'} sx={{ height: 60, maxWidth: 120, objectFit: 'contain' }} />
-                )}
-                <Box>
-                  <Typography variant="h6" fontWeight={800} sx={{ color: '#07364a' }}>
-                    {branding.hospital_name || 'Rahat CT Scan & Imaging Services'}
-                  </Typography>
-                  {branding.tagline && <Typography variant="body2" color="secondary.main" fontWeight={600}>{branding.tagline}</Typography>}
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {[branding.address, branding.phone_primary, branding.phone_secondary, branding.email].filter(Boolean).join(' · ')}
-                  </Typography>
-                </Box>
-              </Stack>
-              <Typography variant="subtitle2" align="center" sx={{ letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 700 }}>
-                Radiology Diagnostic Report
-              </Typography>
-              <Divider sx={{ my: 1.5 }} />
-              <Typography variant="body2"><strong>Patient:</strong> {viewReport.patient_name} ({viewReport.age}y / {viewReport.gender}) · ID: {viewReport.patient_id}</Typography>
-              <Box sx={{ mb: 1.5 }}>
-                <Typography variant="body2" component="span"><strong>Order:</strong> {viewReport.order_id}</Typography>
-                <Box sx={{ mt: 0.5 }}>
-                  <OrderedTestsList
-                    orderedTests={viewReport.ordered_tests}
-                    fallbackTitle={viewReport.test_title_snapshot}
-                    fallbackIds={viewReport.test_id_snapshot}
-                  />
-                </Box>
-              </Box>
-              <Divider sx={{ my: 1.5 }} />
-              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Clinical Indication</Typography>
-              <RichTextDisplay content={viewReport.clinical_indication} />
-              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Technique (Hitachi CT)</Typography>
-              <RichTextDisplay content={viewReport.technique} />
-              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Findings</Typography>
-              <RichTextDisplay content={viewReport.findings} />
-              <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Impression</Typography>
-              <RichTextDisplay content={viewReport.impression} bold />
-              {stripHtmlToText(viewReport.recommendations) && (
-                <>
-                  <Typography variant="subtitle2" sx={{ mb: 0.4 }}>Recommendations</Typography>
-                  <RichTextDisplay content={viewReport.recommendations} />
-                </>
-              )}
-              <Typography variant="caption" color="text.secondary">Signed by: <strong>{viewReport.radiologist_name}</strong> · {formatDateTime(viewReport.finalized_at)}</Typography>
-            </Box>
-          )}
+        <DialogTitle className="no-print">Official A4 Radiology Report — {viewReport?.report_id}</DialogTitle>
+        <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
+          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setViewReport(null)}>Close</Button>
-          {viewReport?.status === 'Finalized' && <Button variant="contained" startIcon={<PrintIcon />} onClick={() => handlePrint(viewReport)}>Print Report</Button>}
+        <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          {viewReport?.status === 'Finalized' && (
+            <>
+              <Button
+                variant="outlined"
+                startIcon={<OpenInNewIcon />}
+                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport })}
+              >
+                Open A4 PDF
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<PictureAsPdfIcon />}
+                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport })}
+              >
+                Download PDF
+              </Button>
+              <Button variant="contained" startIcon={<PrintIcon />} onClick={() => handlePrint(viewReport)}>
+                Print A4 Report
+              </Button>
+            </>
+          )}
+          <Button variant="outlined" color="inherit" onClick={() => setViewReport(null)}>Close</Button>
         </DialogActions>
       </Dialog>
 
