@@ -8,6 +8,11 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   Grid2 as Grid,
   InputAdornment,
@@ -34,7 +39,14 @@ import PaidIcon from '@mui/icons-material/Paid';
 import PendingIcon from '@mui/icons-material/Pending';
 import SearchIcon from '@mui/icons-material/Search';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
+import PrintIcon from '@mui/icons-material/Print';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import TableViewIcon from '@mui/icons-material/TableView';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import AssessmentIcon from '@mui/icons-material/Assessment';
 import api from '@/services/api';
+import { useAuth } from '@/context/AuthContext';
+import { useBranding } from '@/context/BrandingContext';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
@@ -43,6 +55,13 @@ import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
+import {
+  downloadFinancialReportPdf,
+  generateFinancialReportPdfBlobUrl,
+  openFinancialReportPdfTab,
+  printFinancialReportPdf,
+} from '@/lib/pdf/financialReportPdf';
+import { downloadFinancialReportExcel } from '@/lib/export/financialReportExcel';
 
 function toIsoLocalDate(d) {
   const yyyy = d.getFullYear();
@@ -52,6 +71,8 @@ function toIsoLocalDate(d) {
 }
 
 export function AdminFinancialsPage() {
+  const { user } = useAuth();
+  const { branding } = useBranding();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -64,6 +85,18 @@ export function AdminFinancialsPage() {
   const [paymentFilter, setPaymentFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+
+  // Report Viewer modal + export states
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerPdfUrl, setViewerPdfUrl] = useState('');
+  const [buildingReport, setBuildingReport] = useState(false);
+  const [exportingType, setExportingType] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (viewerPdfUrl) URL.revokeObjectURL(viewerPdfUrl);
+    };
+  }, [viewerPdfUrl]);
 
   const loadFinancials = useCallback(async () => {
     setLoading(true);
@@ -182,11 +215,136 @@ export function AdminFinancialsPage() {
 
   const recentTransactions = data?.recentTransactions || [];
 
+  const buildFiltersSummary = () => {
+    const parts = [];
+    if (receptionistId !== 'All') {
+      const opt = receptionistOptions.find((o) => o.value === receptionistId);
+      parts.push(`Receptionist: ${opt?.label || receptionistId}`);
+    }
+    if (technicianId !== 'All') {
+      const opt = technicianOptions.find((o) => o.value === technicianId);
+      parts.push(`Technician: ${opt?.label || technicianId}`);
+    }
+    if (radiologistId !== 'All') {
+      const opt = radiologistOptions.find((o) => o.value === radiologistId);
+      parts.push(`Radiologist: ${opt?.label || radiologistId}`);
+    }
+    if (referredDoctor !== 'All') {
+      const opt = referredDoctorOptions.find((o) => o.value === referredDoctor);
+      parts.push(`Referred Doctor: ${opt?.label || referredDoctor}`);
+    }
+    if (paymentFilter !== 'All') parts.push(`Payment Status: ${paymentFilter}`);
+    if (dateFrom || dateTo) parts.push(`Date: ${dateFrom || 'Start'} to ${dateTo || 'Today'}`);
+    if (search.trim()) parts.push(`Search: "${search.trim()}"`);
+    return parts;
+  };
+
+  const getReportPayload = () => ({
+    branding,
+    data,
+    filtersSummary: buildFiltersSummary(),
+    generatedBy: user?.full_name || 'Administrator',
+  });
+
+  const handleOpenReportViewer = async () => {
+    if (!data) return;
+    setViewerOpen(true);
+    setBuildingReport(true);
+    try {
+      if (viewerPdfUrl) URL.revokeObjectURL(viewerPdfUrl);
+      const blobUrl = await generateFinancialReportPdfBlobUrl(getReportPayload());
+      setViewerPdfUrl(blobUrl);
+    } finally {
+      setBuildingReport(false);
+    }
+  };
+
+  const handleCloseReportViewer = () => {
+    setViewerOpen(false);
+    if (viewerPdfUrl) {
+      URL.revokeObjectURL(viewerPdfUrl);
+      setViewerPdfUrl('');
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!data) return;
+    setExportingType('pdf');
+    try {
+      await downloadFinancialReportPdf(getReportPayload());
+    } finally {
+      setExportingType('');
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (!data) return;
+    setExportingType('print');
+    try {
+      await printFinancialReportPdf(getReportPayload());
+    } finally {
+      setExportingType('');
+    }
+  };
+
+  const handleOpenPdfTab = async () => {
+    if (!data) return;
+    setExportingType('tab');
+    try {
+      await openFinancialReportPdfTab(getReportPayload());
+    } finally {
+      setExportingType('');
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (!data) return;
+    setExportingType('excel');
+    try {
+      await downloadFinancialReportExcel(getReportPayload());
+    } finally {
+      setExportingType('');
+    }
+  };
+
   return (
     <Box>
       <PageHeader
         title="Financial Management"
         subtitle="Revenue breakdown, authorized discounts, collections, and staff / referring doctor performance audit"
+        actions={
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button
+              variant="outlined"
+              color="success"
+              startIcon={<TableViewIcon />}
+              disabled={!data || loading || exportingType === 'excel'}
+              onClick={handleExportExcel}
+              sx={{ borderRadius: 0 }}
+            >
+              {exportingType === 'excel' ? 'Exporting...' : 'Download Excel'}
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<PictureAsPdfIcon />}
+              disabled={!data || loading || exportingType === 'pdf'}
+              onClick={handleExportPdf}
+              sx={{ borderRadius: 0 }}
+            >
+              {exportingType === 'pdf' ? 'Generating...' : 'Download PDF'}
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AssessmentIcon />}
+              disabled={!data || loading}
+              onClick={handleOpenReportViewer}
+              sx={{ borderRadius: 0, fontWeight: 700 }}
+            >
+              Report Viewer / Print
+            </Button>
+          </Stack>
+        }
       />
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -503,6 +661,90 @@ export function AdminFinancialsPage() {
           </Card>
         </>
       )}
+
+      {/* Native A4 Vector PDF Financial Report Viewer Dialog (Zero HTML Print Chrome) */}
+      <Dialog
+        open={viewerOpen}
+        onClose={handleCloseReportViewer}
+        maxWidth="xl"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 0, height: '90vh', display: 'flex', flexDirection: 'column' } }}
+      >
+        <DialogTitle sx={{ py: 1.5, borderBottom: '1px solid #e2e8f0' }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <Box>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ color: '#07364a' }}>
+                Official Financial Report Viewer (A4 Landscape PDF)
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {buildFiltersSummary().length > 0 ? buildFiltersSummary().join(' · ') : 'All Staff · All Referred Doctors · All Dates'}
+              </Typography>
+            </Box>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button
+                size="small"
+                variant="outlined"
+                color="success"
+                startIcon={<TableViewIcon />}
+                disabled={exportingType === 'excel'}
+                onClick={handleExportExcel}
+                sx={{ borderRadius: 0 }}
+              >
+                Excel (.xlsx)
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="error"
+                startIcon={<PictureAsPdfIcon />}
+                disabled={exportingType === 'pdf'}
+                onClick={handleExportPdf}
+                sx={{ borderRadius: 0 }}
+              >
+                Download PDF
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<OpenInNewIcon />}
+                disabled={exportingType === 'tab'}
+                onClick={handleOpenPdfTab}
+                sx={{ borderRadius: 0 }}
+              >
+                Open Tab
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<PrintIcon />}
+                disabled={exportingType === 'print'}
+                onClick={handlePrintPdf}
+                sx={{ borderRadius: 0, fontWeight: 700 }}
+              >
+                Print Report
+              </Button>
+            </Stack>
+          </Stack>
+        </DialogTitle>
+        <DialogContent sx={{ p: 0, flex: 1, bgcolor: '#1e293b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {buildingReport || !viewerPdfUrl ? (
+            <Stack alignItems="center" spacing={1.5} sx={{ color: '#e2e8f0' }}>
+              <CircularProgress size={34} sx={{ color: '#38bdf8' }} />
+              <Typography variant="body2">Preparing A4 Financial Report PDF...</Typography>
+            </Stack>
+          ) : (
+            <Box
+              component="iframe"
+              title="A4 Financial Report PDF Viewer"
+              src={viewerPdfUrl}
+              sx={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+            />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 2, py: 1, borderTop: '1px solid #e2e8f0' }}>
+          <Button onClick={handleCloseReportViewer} sx={{ borderRadius: 0 }}>Close Viewer</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

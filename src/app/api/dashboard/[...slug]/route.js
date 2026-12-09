@@ -321,7 +321,7 @@ export async function GET(request, context) {
          FROM patient_orders po
          ${baseJoins}
          ${whereSql}
-         ORDER BY po.id DESC LIMIT 200`,
+         ORDER BY po.id DESC LIMIT 1000`,
         params
       ),
       pool.query(
