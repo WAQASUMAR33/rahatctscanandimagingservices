@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import pool from '@/lib/database/pool';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { ensureMultiTestSchema, attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensureDoctorSchema } from '@/lib/database/ensureDoctorSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 
 export const runtime = 'nodejs';
@@ -166,16 +167,110 @@ export async function GET(request, context) {
   if (section === 'financials') {
     const auth = await requireAuth(request, ['Admin']);
     if (auth.error) return auth.error;
-    await ensureMultiTestSchema();
-    const [[[totals]], [byTest], [byPaymentMethod], [recentTransactions]] = await Promise.all([
+    await Promise.all([ensureMultiTestSchema(), ensureDoctorSchema()]);
+
+    const receptionistId = String(searchParams.get('receptionistId') || '').trim();
+    const technicianId = String(searchParams.get('technicianId') || '').trim();
+    const radiologistId = String(searchParams.get('radiologistId') || '').trim();
+    const referredDoctor = String(searchParams.get('referredDoctor') || '').trim();
+    const paymentStatus = String(searchParams.get('paymentStatus') || '').trim();
+    const dateFrom = String(searchParams.get('dateFrom') || '').trim();
+    const dateTo = String(searchParams.get('dateTo') || '').trim();
+    const search = String(searchParams.get('search') || '').trim();
+
+    const baseJoins = `
+      JOIN patients p ON p.id = po.patient_db_id
+      LEFT JOIN users rec_u ON rec_u.id = po.registered_by
+      LEFT JOIN (
+        SELECT order_db_id, MAX(verified_by) AS verified_by
+        FROM dicom_studies
+        WHERE order_db_id IS NOT NULL
+        GROUP BY order_db_id
+      ) ds_v ON ds_v.order_db_id = po.id
+      LEFT JOIN users tech_u ON tech_u.id = COALESCE(po.assigned_technician_id, ds_v.verified_by)
+      LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
+      LEFT JOIN users rad_u ON rad_u.id = COALESCE(rr.radiologist_id, po.assigned_radiologist_id)
+      LEFT JOIN referred_doctors rd ON rd.id = p.referred_doctor_id
+    `;
+
+    const where = [];
+    const params = [];
+
+    if (receptionistId && receptionistId !== 'All' && Number.isInteger(Number(receptionistId))) {
+      where.push('po.registered_by = ?');
+      params.push(Number(receptionistId));
+    }
+    if (technicianId && technicianId !== 'All' && Number.isInteger(Number(technicianId))) {
+      where.push('COALESCE(po.assigned_technician_id, ds_v.verified_by) = ?');
+      params.push(Number(technicianId));
+    }
+    if (radiologistId && radiologistId !== 'All' && Number.isInteger(Number(radiologistId))) {
+      where.push('COALESCE(rr.radiologist_id, po.assigned_radiologist_id) = ?');
+      params.push(Number(radiologistId));
+    }
+    if (referredDoctor && referredDoctor !== 'All') {
+      if (referredDoctor === '__SELF__') {
+        where.push("(p.referred_doctor_id IS NULL AND (p.referred_by IS NULL OR TRIM(p.referred_by) = '' OR LOWER(TRIM(p.referred_by)) IN ('self', 'self / walk-in', 'walk-in')))");
+      } else if (referredDoctor.startsWith('id:')) {
+        const docId = Number(referredDoctor.slice(3));
+        const [[docRow]] = await pool.query('SELECT id, full_name FROM referred_doctors WHERE id = ? LIMIT 1', [docId]);
+        if (docRow) {
+          where.push('(p.referred_doctor_id = ? OR LOWER(TRIM(p.referred_by)) = LOWER(?))');
+          params.push(docRow.id, docRow.full_name.trim());
+        } else if (Number.isInteger(docId) && docId > 0) {
+          where.push('p.referred_doctor_id = ?');
+          params.push(docId);
+        }
+      } else {
+        where.push('LOWER(TRIM(COALESCE(rd.full_name, p.referred_by, ""))) = LOWER(?)');
+        params.push(referredDoctor);
+      }
+    }
+    if (paymentStatus && ['Paid', 'Partial', 'Unpaid'].includes(paymentStatus)) {
+      where.push('po.payment_status = ?');
+      params.push(paymentStatus);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+      where.push('DATE(po.created_at) >= ?');
+      params.push(dateFrom);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      where.push('DATE(po.created_at) <= ?');
+      params.push(dateTo);
+    }
+    if (search) {
+      const s = `%${search}%`;
+      where.push(
+        `(po.receipt_number LIKE ? OR po.order_id LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ?
+          OR po.test_title_snapshot LIKE ? OR COALESCE(rd.full_name, p.referred_by, '') LIKE ?
+          OR COALESCE(rec_u.full_name, '') LIKE ? OR COALESCE(tech_u.full_name, '') LIKE ?
+          OR COALESCE(rad_u.full_name, '') LIKE ?)`
+      );
+      params.push(s, s, s, s, s, s, s, s, s);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const [
+      [[totals]],
+      [byTest],
+      [byPaymentMethod],
+      [recentTransactions],
+      [staffUsers],
+      [doctorsList],
+      [distinctRefNames],
+    ] = await Promise.all([
       pool.query(
         `SELECT COUNT(*) AS totalOrders,
-                COALESCE(SUM(test_fee_snapshot), 0) AS grossFees,
-                COALESCE(SUM(discount_amount), 0) AS totalDiscounts,
-                COALESCE(SUM(net_fee), 0) AS netRevenue,
-                COALESCE(SUM(amount_paid), 0) AS totalPaid,
-                COALESCE(SUM(net_fee - amount_paid), 0) AS totalDue
-         FROM patient_orders`
+                COALESCE(SUM(po.test_fee_snapshot), 0) AS grossFees,
+                COALESCE(SUM(po.discount_amount), 0) AS totalDiscounts,
+                COALESCE(SUM(po.net_fee), 0) AS netRevenue,
+                COALESCE(SUM(po.amount_paid), 0) AS totalPaid,
+                COALESCE(SUM(po.net_fee - po.amount_paid), 0) AS totalDue
+         FROM patient_orders po
+         ${baseJoins}
+         ${whereSql}`,
+        params
       ),
       pool.query(
         `SELECT pot.test_id_snapshot,
@@ -197,25 +292,81 @@ export async function GET(request, context) {
                 ), 0) AS netAmount
          FROM patient_order_tests pot
          JOIN patient_orders po ON po.id = pot.order_db_id
+         ${baseJoins}
+         ${whereSql}
          GROUP BY pot.test_id_snapshot, pot.test_title_snapshot
-         ORDER BY netAmount DESC`
+         ORDER BY netAmount DESC`,
+        params
       ),
       pool.query(
-        `SELECT payment_method, COUNT(*) AS count, COALESCE(SUM(amount_paid), 0) AS totalPaid FROM patient_orders GROUP BY payment_method`
+        `SELECT po.payment_method, COUNT(*) AS count, COALESCE(SUM(po.amount_paid), 0) AS totalPaid
+         FROM patient_orders po
+         ${baseJoins}
+         ${whereSql}
+         GROUP BY po.payment_method`,
+        params
       ),
       pool.query(
         `SELECT po.id, po.order_id, po.receipt_number, p.patient_id, p.full_name AS patient_name,
                 po.test_title_snapshot, po.test_fee_snapshot, po.discount_amount, po.discount_reason,
                 po.net_fee, po.amount_paid, po.payment_status, po.payment_method,
-                u.full_name AS registered_by_name, po.created_at
+                po.registered_by, rec_u.full_name AS registered_by_name,
+                COALESCE(po.assigned_technician_id, ds_v.verified_by) AS technician_id,
+                tech_u.full_name AS technician_name,
+                COALESCE(rr.radiologist_id, po.assigned_radiologist_id) AS radiologist_id,
+                rad_u.full_name AS radiologist_name,
+                p.referred_doctor_id,
+                COALESCE(rd.full_name, NULLIF(TRIM(p.referred_by), ''), 'Self / Walk-in') AS referred_doctor_name,
+                po.created_at
          FROM patient_orders po
-         JOIN patients p ON p.id = po.patient_db_id
-         LEFT JOIN users u ON u.id = po.registered_by
-         ORDER BY po.id DESC LIMIT 50`
+         ${baseJoins}
+         ${whereSql}
+         ORDER BY po.id DESC LIMIT 200`,
+        params
+      ),
+      pool.query(
+        `SELECT id, user_id, full_name, role, status
+         FROM users
+         WHERE role IN ('Admin', 'Receptionist', 'Technician', 'Radiologist')
+         ORDER BY full_name ASC`
+      ),
+      pool.query(
+        `SELECT id, doctor_code, full_name, specialization, status
+         FROM referred_doctors
+         ORDER BY full_name ASC`
+      ),
+      pool.query(
+        `SELECT DISTINCT TRIM(referred_by) AS ref_name
+         FROM patients
+         WHERE referred_by IS NOT NULL AND TRIM(referred_by) <> ''
+         ORDER BY ref_name ASC`
       ),
     ]);
+
     await attachOrderTests(recentTransactions, 'id');
-    return NextResponse.json({ totals, byTest, byPaymentMethod, recentTransactions });
+
+    const receptionists = staffUsers.filter((u) => u.role === 'Receptionist' || u.role === 'Admin');
+    const technicians = staffUsers.filter((u) => u.role === 'Technician');
+    const radiologists = staffUsers.filter((u) => u.role === 'Radiologist');
+
+    const doctorNameSet = new Set(doctorsList.map((d) => d.full_name.trim().toLowerCase()));
+    const extraRefNames = distinctRefNames
+      .map((r) => r.ref_name)
+      .filter((name) => name && !doctorNameSet.has(name.toLowerCase()) && !['self', 'self / walk-in', 'walk-in'].includes(name.toLowerCase()));
+
+    return NextResponse.json({
+      totals,
+      byTest,
+      byPaymentMethod,
+      recentTransactions,
+      filterOptions: {
+        receptionists,
+        technicians,
+        radiologists,
+        referredDoctors: doctorsList,
+        extraReferredNames: extraRefNames,
+      },
+    });
   }
 
   if (section === 'analytics') {

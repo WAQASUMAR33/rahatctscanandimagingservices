@@ -7,9 +7,12 @@ import {
   Button,
   Card,
   CardContent,
+  Chip,
   FormControl,
   Grid2 as Grid,
+  InputAdornment,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Select,
   Snackbar,
@@ -29,6 +32,8 @@ import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import DiscountIcon from '@mui/icons-material/Discount';
 import PaidIcon from '@mui/icons-material/Paid';
 import PendingIcon from '@mui/icons-material/Pending';
+import SearchIcon from '@mui/icons-material/Search';
+import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -39,36 +44,342 @@ import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/co
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
 
+function toIsoLocalDate(d) {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export function AdminFinancialsPage() {
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
+  const [receptionistId, setReceptionistId] = useState('All');
+  const [technicianId, setTechnicianId] = useState('All');
+  const [radiologistId, setRadiologistId] = useState('All');
+  const [referredDoctor, setReferredDoctor] = useState('All');
   const [paymentFilter, setPaymentFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
+  const loadFinancials = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = {};
+      if (receptionistId !== 'All') params.receptionistId = receptionistId;
+      if (technicianId !== 'All') params.technicianId = technicianId;
+      if (radiologistId !== 'All') params.radiologistId = radiologistId;
+      if (referredDoctor !== 'All') params.referredDoctor = referredDoctor;
+      if (paymentFilter !== 'All') params.paymentStatus = paymentFilter;
+      if (dateFrom) params.dateFrom = dateFrom;
+      if (dateTo) params.dateTo = dateTo;
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+
+      const res = await api.get('/dashboard/financials', { params });
+      setData(res.data);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load financials.');
+    } finally {
+      setLoading(false);
+    }
+  }, [receptionistId, technicianId, radiologistId, referredDoctor, paymentFilter, dateFrom, dateTo, debouncedSearch]);
+
   useEffect(() => {
-    api.get('/dashboard/financials').then((res) => setData(res.data)).catch((err) => setError(err.response?.data?.message || 'Failed to load financials.'));
-  }, []);
+    loadFinancials();
+  }, [loadFinancials]);
+
+  const filterOptions = data?.filterOptions || {};
+  const receptionistOptions = [
+    { value: 'All', label: 'All Receptionists' },
+    ...(filterOptions.receptionists || []).map((u) => ({
+      value: String(u.id),
+      label: u.full_name,
+      sublabel: `${u.user_id} · ${u.role}`,
+    })),
+  ];
+  const technicianOptions = [
+    { value: 'All', label: 'All Technicians' },
+    ...(filterOptions.technicians || []).map((u) => ({
+      value: String(u.id),
+      label: u.full_name,
+      sublabel: u.user_id,
+    })),
+  ];
+  const radiologistOptions = [
+    { value: 'All', label: 'All Radiologists' },
+    ...(filterOptions.radiologists || []).map((u) => ({
+      value: String(u.id),
+      label: u.full_name,
+      sublabel: u.user_id,
+    })),
+  ];
+  const referredDoctorOptions = [
+    { value: 'All', label: 'All Referred Doctors' },
+    { value: '__SELF__', label: 'Self / Walk-in' },
+    ...(filterOptions.referredDoctors || []).map((d) => ({
+      value: `id:${d.id}`,
+      label: d.full_name,
+      sublabel: [d.doctor_code, d.specialization].filter(Boolean).join(' · '),
+    })),
+    ...(filterOptions.extraReferredNames || []).map((name) => ({
+      value: name,
+      label: name,
+      sublabel: 'Recorded Referral',
+    })),
+  ];
+
+  const activeFilterCount = [
+    receptionistId !== 'All',
+    technicianId !== 'All',
+    radiologistId !== 'All',
+    referredDoctor !== 'All',
+    paymentFilter !== 'All',
+    Boolean(dateFrom),
+    Boolean(dateTo),
+    Boolean(search.trim()),
+  ].filter(Boolean).length;
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setReceptionistId('All');
+    setTechnicianId('All');
+    setRadiologistId('All');
+    setReferredDoctor('All');
+    setPaymentFilter('All');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  const applyQuickDate = (preset) => {
+    const today = new Date();
+    const todayStr = toIsoLocalDate(today);
+    if (preset === 'all') {
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'today') {
+      setDateFrom(todayStr);
+      setDateTo(todayStr);
+    } else if (preset === '7d') {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 6);
+      setDateFrom(toIsoLocalDate(start));
+      setDateTo(todayStr);
+    } else if (preset === '15d') {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 14);
+      setDateFrom(toIsoLocalDate(start));
+      setDateTo(todayStr);
+    } else if (preset === 'month') {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1);
+      setDateFrom(toIsoLocalDate(start));
+      setDateTo(todayStr);
+    }
+  };
 
   const recentTransactions = data?.recentTransactions || [];
-  const filteredTransactions = filterPatientRecords(
-    recentTransactions,
-    { search, dateFrom, dateTo, selects: { payment_status: paymentFilter } },
-    { getDateValue: (t) => t.created_at }
-  );
 
   return (
     <Box>
-      <PageHeader title="Financial Management" subtitle="Revenue breakdown, authorized discounts, collections, and preserved fee audit" />
-      {error && <Alert severity="error">{error}</Alert>}
+      <PageHeader
+        title="Financial Management"
+        subtitle="Revenue breakdown, authorized discounts, collections, and staff / referring doctor performance audit"
+      />
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* Global Financial Filters (Applies to Totals, Test Breakdown & Transactions) */}
+      <Card sx={{ mb: 2.5 }}>
+        {loading && <LinearProgress sx={{ height: 2 }} />}
+        <CardContent sx={{ pb: 2 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" gap={1}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography variant="subtitle2" fontWeight={800} sx={{ color: '#07364a', letterSpacing: '0.03em' }}>
+                FINANCIAL FILTERS
+              </Typography>
+              {activeFilterCount > 0 && (
+                <Chip
+                  size="small"
+                  color="primary"
+                  label={`${activeFilterCount} Active`}
+                  sx={{ borderRadius: 0, height: 20, fontSize: '0.7rem', fontWeight: 700 }}
+                />
+              )}
+            </Stack>
+            {activeFilterCount > 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                startIcon={<FilterAltOffIcon />}
+                onClick={handleClearFilters}
+                sx={{ borderRadius: 0 }}
+              >
+                Clear All Filters
+              </Button>
+            )}
+          </Stack>
+
+          <Grid container spacing={1.5}>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <SearchableSelect
+                size="small"
+                label="Receptionist"
+                value={receptionistId}
+                onChange={(val) => setReceptionistId(String(val || 'All'))}
+                options={receptionistOptions}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <SearchableSelect
+                size="small"
+                label="Technician"
+                value={technicianId}
+                onChange={(val) => setTechnicianId(String(val || 'All'))}
+                options={technicianOptions}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <SearchableSelect
+                size="small"
+                label="Radiologist"
+                value={radiologistId}
+                onChange={(val) => setRadiologistId(String(val || 'All'))}
+                options={radiologistOptions}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <SearchableSelect
+                size="small"
+                label="Referred Doctor"
+                value={referredDoctor}
+                onChange={(val) => setReferredDoctor(String(val || 'All'))}
+                options={referredDoctorOptions}
+              />
+            </Grid>
+
+            <Grid size={{ xs: 12, md: 5 }}>
+              <TextField
+                fullWidth
+                size="small"
+                placeholder="Search Receipt #, Order #, Patient Name, Patient ID, or Test..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" color="action" />
+                    </InputAdornment>
+                  ),
+                }}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4, md: 2.5 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Payment Status</InputLabel>
+                <Select
+                  label="Payment Status"
+                  value={paymentFilter}
+                  onChange={(e) => setPaymentFilter(e.target.value)}
+                >
+                  <MenuItem value="All">All Payments</MenuItem>
+                  <MenuItem value="Paid">Paid</MenuItem>
+                  <MenuItem value="Partial">Partial</MenuItem>
+                  <MenuItem value="Unpaid">Unpaid</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 6, sm: 4, md: 2.25 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="From Date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+            </Grid>
+            <Grid size={{ xs: 6, sm: 4, md: 2.25 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="To Date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+              />
+            </Grid>
+          </Grid>
+
+          <Stack direction="row" spacing={0.8} alignItems="center" sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
+            <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ mr: 0.5 }}>
+              Quick Date:
+            </Typography>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'today', label: 'Today' },
+              { id: '7d', label: '7 Days' },
+              { id: '15d', label: '15 Days' },
+              { id: 'month', label: 'This Month' },
+            ].map((q) => (
+              <Button
+                key={q.id}
+                size="small"
+                variant={q.id === 'all' && !dateFrom && !dateTo ? 'contained' : 'outlined'}
+                onClick={() => applyQuickDate(q.id)}
+                sx={{ borderRadius: 0, py: 0.2, px: 1, minWidth: 'auto', fontSize: '0.72rem' }}
+              >
+                {q.label}
+              </Button>
+            ))}
+            <Box sx={{ flexGrow: 1 }} />
+            <Typography variant="caption" color="text.secondary">
+              Matching Orders: <strong>{data?.totals?.totalOrders ?? 0}</strong>
+            </Typography>
+          </Stack>
+        </CardContent>
+      </Card>
+
       {data && (
         <>
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Gross Test Fees" value={formatCurrency(data.totals?.grossFees)} icon={<AccountBalanceWalletIcon />} /></Grid>
-            <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Authorized Discounts" value={formatCurrency(data.totals?.totalDiscounts)} icon={<DiscountIcon />} color="warning.main" /></Grid>
-            <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Total Collected" value={formatCurrency(data.totals?.totalPaid)} icon={<PaidIcon />} color="success.main" /></Grid>
-            <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Outstanding Balance" value={formatCurrency(data.totals?.totalDue)} icon={<PendingIcon />} color="error.main" /></Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard
+                title="Gross Test Fees"
+                value={formatCurrency(data.totals?.grossFees)}
+                subtitle={`${data.totals?.totalOrders || 0} matching order(s)`}
+                icon={<AccountBalanceWalletIcon />}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard
+                title="Authorized Discounts"
+                value={formatCurrency(data.totals?.totalDiscounts)}
+                subtitle={`Net Payable: ${formatCurrency(data.totals?.netRevenue)}`}
+                icon={<DiscountIcon />}
+                color="warning.main"
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard
+                title="Total Collected"
+                value={formatCurrency(data.totals?.totalPaid)}
+                icon={<PaidIcon />}
+                color="success.main"
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <StatCard
+                title="Outstanding Balance"
+                value={formatCurrency(data.totals?.totalDue)}
+                icon={<PendingIcon />}
+                color="error.main"
+              />
+            </Grid>
           </Grid>
 
           <Card sx={{ mb: 3 }}>
@@ -76,7 +387,16 @@ export function AdminFinancialsPage() {
               <Typography variant="h6" gutterBottom>Revenue by Diagnostic Test</Typography>
               <TableContainer>
                 <Table size="small">
-                  <TableHead><TableRow><TableCell>Test ID</TableCell><TableCell>Test Title</TableCell><TableCell align="right">Orders</TableCell><TableCell align="right">Gross Fees</TableCell><TableCell align="right">Discounts</TableCell><TableCell align="right">Net Revenue</TableCell></TableRow></TableHead>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Test ID</TableCell>
+                      <TableCell>Test Title</TableCell>
+                      <TableCell align="right">Orders</TableCell>
+                      <TableCell align="right">Gross Fees</TableCell>
+                      <TableCell align="right">Discounts</TableCell>
+                      <TableCell align="right">Net Revenue</TableCell>
+                    </TableRow>
+                  </TableHead>
                   <TableBody>
                     {(data.byTest || []).map((row) => (
                       <TableRow key={`${row.test_id_snapshot}-${row.test_title_snapshot}`}>
@@ -88,6 +408,13 @@ export function AdminFinancialsPage() {
                         <TableCell align="right"><strong>{formatCurrency(row.netAmount)}</strong></TableCell>
                       </TableRow>
                     ))}
+                    {(!data.byTest || data.byTest.length === 0) && (
+                      <TableRow>
+                        <TableCell colSpan={6} align="center" sx={{ py: 3 }}>
+                          No revenue data matching the selected filters.
+                        </TableCell>
+                      </TableRow>
+                    )}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -96,40 +423,38 @@ export function AdminFinancialsPage() {
 
           <Card>
             <CardContent>
-              <Typography variant="h6" gutterBottom>Recent Billing &amp; Receipt Transactions</Typography>
-              <PatientFilterBar
-                search={search}
-                onSearchChange={setSearch}
-                searchPlaceholder="Search by Receipt #, Patient Name, Patient ID, or Test..."
-                selectFilters={[
-                  {
-                    key: 'payment_status',
-                    label: 'Payment Status',
-                    value: paymentFilter,
-                    onChange: setPaymentFilter,
-                    options: [
-                      { value: 'All', label: 'All Payments' },
-                      { value: 'Paid', label: 'Paid' },
-                      { value: 'Partial', label: 'Partial' },
-                      { value: 'Unpaid', label: 'Unpaid' },
-                    ],
-                  },
-                ]}
-                dateFrom={dateFrom}
-                dateTo={dateTo}
-                onDateFromChange={setDateFrom}
-                onDateToChange={setDateTo}
-                totalCount={recentTransactions.length}
-                filteredCount={filteredTransactions.length}
-              />
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Typography variant="h6">Billing &amp; Receipt Transactions</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Showing {recentTransactions.length} of {data.totals?.totalOrders || 0} matching order(s)
+                </Typography>
+              </Stack>
               <TableContainer>
                 <Table size="small">
-                  <TableHead><TableRow><TableCell>Receipt #</TableCell><TableCell>Patient</TableCell><TableCell>Diagnostic Test</TableCell><TableCell align="right">Original Fee</TableCell><TableCell align="right">Discount</TableCell><TableCell align="right">Net / Paid</TableCell><TableCell>Status</TableCell><TableCell>Date</TableCell></TableRow></TableHead>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Receipt #</TableCell>
+                      <TableCell>Patient</TableCell>
+                      <TableCell>Diagnostic Test</TableCell>
+                      <TableCell>Referred Doctor</TableCell>
+                      <TableCell>Receptionist / Tech / Rad</TableCell>
+                      <TableCell align="right">Fee / Disc</TableCell>
+                      <TableCell align="right">Net / Paid</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell>Date</TableCell>
+                    </TableRow>
+                  </TableHead>
                   <TableBody>
-                    {filteredTransactions.map((t) => (
+                    {recentTransactions.map((t) => (
                       <TableRow key={t.order_id} hover>
-                        <TableCell>{t.receipt_number}</TableCell>
-                        <TableCell>{t.patient_name} ({t.patient_id})</TableCell>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={700}>{t.receipt_number}</Typography>
+                          <Typography variant="caption" color="text.secondary">{t.order_id}</Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600}>{t.patient_name}</Typography>
+                          <Typography variant="caption" color="text.secondary">{t.patient_id}</Typography>
+                        </TableCell>
                         <TableCell>
                           <OrderedTestsList
                             orderedTests={t.ordered_tests}
@@ -137,15 +462,39 @@ export function AdminFinancialsPage() {
                             showFees
                           />
                         </TableCell>
-                        <TableCell align="right">{formatCurrency(t.test_fee_snapshot)}</TableCell>
-                        <TableCell align="right">{formatCurrency(t.discount_amount)}</TableCell>
-                        <TableCell align="right">{formatCurrency(t.net_fee)} / {formatCurrency(t.amount_paid)}</TableCell>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600}>
+                            {t.referred_doctor_name || 'Self / Walk-in'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="caption" display="block">
+                            <strong>Rec:</strong> {t.registered_by_name || '—'}
+                          </Typography>
+                          <Typography variant="caption" display="block" color="text.secondary">
+                            <strong>Tech:</strong> {t.technician_name || '—'} · <strong>Rad:</strong> {t.radiologist_name || '—'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell align="right">
+                          <Typography variant="body2">{formatCurrency(t.test_fee_snapshot)}</Typography>
+                          {Number(t.discount_amount || 0) > 0 && (
+                            <Typography variant="caption" color="warning.dark" display="block">
+                              -{formatCurrency(t.discount_amount)}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell align="right">
+                          <Typography variant="body2" fontWeight={700}>{formatCurrency(t.net_fee)}</Typography>
+                          <Typography variant="caption" color="success.main" display="block">
+                            Paid: {formatCurrency(t.amount_paid)}
+                          </Typography>
+                        </TableCell>
                         <TableCell><StatusChip status={t.payment_status} /></TableCell>
                         <TableCell>{formatDateTime(t.created_at)}</TableCell>
                       </TableRow>
                     ))}
-                    {filteredTransactions.length === 0 && (
-                      <TableRow><TableCell colSpan={8} align="center" sx={{ py: 4 }}>No matching transactions found.</TableCell></TableRow>
+                    {recentTransactions.length === 0 && (
+                      <TableRow><TableCell colSpan={9} align="center" sx={{ py: 4 }}>No matching transactions found.</TableCell></TableRow>
                     )}
                   </TableBody>
                 </Table>
