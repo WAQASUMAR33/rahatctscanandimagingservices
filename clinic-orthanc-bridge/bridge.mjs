@@ -51,7 +51,8 @@ const ORTHANC_URL = cfg('ORTHANC_URL', 'http://127.0.0.1:8042').replace(/\/+$/, 
 const ORTHANC_USERNAME = cfg('ORTHANC_USERNAME', 'orthanc');
 const ORTHANC_PASSWORD = cfg('ORTHANC_PASSWORD', 'orthanc');
 const POLL_INTERVAL_MS = Math.max(5, Number(cfg('POLL_INTERVAL_SECONDS', '10'))) * 1000;
-const BATCH_SIZE = Math.max(1, Math.min(20, Number(cfg('UPLOAD_BATCH_SIZE', '15'))));
+const BATCH_SIZE = Math.max(1, Math.min(15, Number(cfg('UPLOAD_BATCH_SIZE', '10'))));
+const MAX_BATCH_BYTES = 4 * 1024 * 1024; // 4 MB cap per HTTP POST so Hostinger PHP post_max_size never returns HTTP 400
 const INCLUDE_PNG_PREVIEW = cfg('INCLUDE_PNG_PREVIEW', 'true').toLowerCase() !== 'false';
 const INCLUDE_RAW_DICOM = cfg('INCLUDE_RAW_DICOM', 'true').toLowerCase() !== 'false';
 
@@ -98,25 +99,42 @@ async function orthancFetch(urlPath, { responseType = 'json' } = {}) {
   return res.json();
 }
 
-async function vercelApi(apiPath, { method = 'GET', body = null } = {}) {
-  const headers = { 'x-bridge-secret': BRIDGE_SECRET };
-  if (body !== null) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${VERCEL_APP_URL}/api${apiPath}`, {
-    method,
-    headers,
-    body: body !== null ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let json = {};
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = { raw: text.slice(0, 300) };
+async function vercelApi(apiPath, { method = 'GET', body = null, maxRetries = 4 } = {}) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    try {
+      const headers = { 'x-bridge-secret': BRIDGE_SECRET };
+      if (body !== null) headers['Content-Type'] = 'application/json';
+      const res = await fetch(`${VERCEL_APP_URL}/api${apiPath}`, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined,
+      });
+      const text = await res.text();
+      let json = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { raw: text.slice(0, 300) };
+      }
+      if (!res.ok) {
+        const err = new Error(json.message || `Vercel API ${apiPath} failed (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return json;
+    } catch (err) {
+      lastErr = err;
+      // Do not retry 4xx client errors
+      if (err.status && err.status >= 400 && err.status < 500) throw err;
+      if (attempt < maxRetries) {
+        const delayMs = attempt * 2500;
+        console.warn(`[Bridge] API retry ${attempt}/${maxRetries - 1} for ${apiPath} in ${delayMs / 1000}s: ${err.message}`);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
   }
-  if (!res.ok) {
-    throw new Error(json.message || `Vercel API ${apiPath} failed (HTTP ${res.status})`);
-  }
-  return json;
+  throw lastErr;
 }
 
 async function uploadBatchToHostinger(uploadUrl, items, maxRetries = 4) {
@@ -251,30 +269,45 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
 
   await reportProgress('Uploading', 0);
 
-  // 2. Download PNG preview + raw .dcm from Orthanc and upload directly to Hostinger in batches
+  // 2. Download PNG preview + raw .dcm from Orthanc and upload directly to Hostinger in safe <4 MB batches
   const uploadedFiles = [];
   let sliceCounter = 0;
   let pendingBatch = [];
+  let pendingBytes = 0;
 
   const flushBatch = async () => {
     if (pendingBatch.length === 0) return;
-    const batchBytes = pendingBatch.reduce((sum, item) => sum + (item.buffer?.length || 0), 0);
-    const saved = await uploadBatchToHostinger(uploadUrl, pendingBatch);
+    const batchToSend = pendingBatch;
+    const batchBytes = pendingBytes;
+    const saved = await uploadBatchToHostinger(uploadUrl, batchToSend);
     for (let i = 0; i < saved.length; i += 1) {
       uploadedFiles.push({
         ...saved[i],
-        sop_instance_uid: pendingBatch[i].sopUid,
-        slice_number: pendingBatch[i].sliceNumber,
+        sop_instance_uid: batchToSend[i].sopUid,
+        slice_number: batchToSend[i].sliceNumber,
       });
     }
     uploadedBytesTotal += batchBytes;
     pendingBatch = [];
+    pendingBytes = 0;
     const pct = expectedTotalFiles > 0 ? Math.min(100, Math.round((uploadedFiles.length / expectedTotalFiles) * 100)) : 0;
     const mb = (uploadedBytesTotal / (1024 * 1024)).toFixed(1);
     console.log(
       `[Bridge] Progress (${patientTags.PatientName || 'Study'}): ${uploadedFiles.length} / ${expectedTotalFiles} files (${pct}%) — ${mb} MB uploaded`
     );
     await reportProgress('Uploading', uploadedFiles.length);
+  };
+
+  const queueFileForUpload = async (item) => {
+    const itemBytes = item.buffer?.length || 0;
+    if (pendingBatch.length > 0 && (pendingBatch.length >= BATCH_SIZE || pendingBytes + itemBytes > MAX_BATCH_BYTES)) {
+      await flushBatch();
+    }
+    pendingBatch.push(item);
+    pendingBytes += itemBytes;
+    if (pendingBatch.length >= BATCH_SIZE || pendingBytes >= MAX_BATCH_BYTES) {
+      await flushBatch();
+    }
   };
 
   try {
@@ -284,19 +317,21 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
 
       // Rendered PNG preview for instant browser viewing by Radiologist / Doctor / Technician
       if (INCLUDE_PNG_PREVIEW) {
+        let pngBuf = null;
         try {
-          const pngBuf = await orthancFetch(`/instances/${inst.instId}/preview`, { responseType: 'buffer' });
+          pngBuf = await orthancFetch(`/instances/${inst.instId}/preview`, { responseType: 'buffer' });
+        } catch (err) {
+          console.warn(`[Bridge] Preview PNG skipped for instance ${inst.instId}: ${err.message}`);
+        }
+        if (pngBuf) {
           sliceCounter += 1;
-          pendingBatch.push({
+          await queueFileForUpload({
             buffer: pngBuf,
             mimeType: 'image/png',
             fileName: `slice_${numStr}.png`,
             sopUid: inst.sopUid,
             sliceNumber: sliceCounter,
           });
-          if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
-        } catch (err) {
-          console.warn(`[Bridge] Preview PNG skipped for instance ${inst.instId}: ${err.message}`);
         }
       }
 
@@ -304,14 +339,13 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
       if (INCLUDE_RAW_DICOM) {
         const dcmBuf = await orthancFetch(`/instances/${inst.instId}/file`, { responseType: 'buffer' });
         sliceCounter += 1;
-        pendingBatch.push({
+        await queueFileForUpload({
           buffer: dcmBuf,
           mimeType: 'application/dicom',
           fileName: `slice_${numStr}.dcm`,
           sopUid: inst.sopUid,
           sliceNumber: sliceCounter,
         });
-        if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
       }
     }
     await flushBatch();
