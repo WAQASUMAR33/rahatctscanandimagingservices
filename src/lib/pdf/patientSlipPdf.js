@@ -93,7 +93,6 @@ export async function generatePatientSlipPdfDoc({
   const phones = [branding.phone_primary, branding.phone_secondary].filter(Boolean).join('  |  ');
   const emailWeb = [branding.email, branding.website].filter(Boolean).join('  |  ');
   const regNo = (branding.registration_no || '').trim();
-  const headerBanner = (branding.receipt_header_note || '').trim();
   const footerNote =
     (branding.receipt_footer_note || '').trim() ||
     'Note: Please bring this official slip along when collecting your CT scan report.';
@@ -195,14 +194,6 @@ export async function generatePatientSlipPdfDoc({
     const contactLines = doc.splitTextToSize(contactBits, centerBlockW);
     doc.text(contactLines, centerX, hy, { align: 'center' });
     hy += contactLines.length * 3.3;
-  }
-
-  if (headerBanner) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
-    doc.setTextColor(15, 23, 42);
-    doc.text(headerBanner, centerX, hy + 0.5, { align: 'center' });
-    hy += 4;
   }
 
   let y = Math.max(headerTopY + stampH + 3, hy + 1.5);

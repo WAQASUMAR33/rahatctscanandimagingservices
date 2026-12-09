@@ -134,11 +134,6 @@ export default function PrintableReceipt({
                 {contactLine}
               </Typography>
             )}
-            {branding.receipt_header_note && (
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: '#0f172a', mt: 0.3 }}>
-                {branding.receipt_header_note}
-              </Typography>
-            )}
           </Box>
 
           {/* Right Slip Stamp Box */}
@@ -234,31 +229,32 @@ export default function PrintableReceipt({
           {/* Right Slip Reference Box */}
           <Box
             sx={{
-              width: { xs: '100%', sm: 175 },
+              width: { xs: '100%', sm: 205 },
               alignSelf: 'flex-start',
               border: '1px solid #cbd5e1',
               p: 1,
               fontSize: '0.72rem',
+              flexShrink: 0,
             }}
           >
             <Stack spacing={0.45}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, whiteSpace: 'nowrap' }}>
                 <Box sx={{ color: '#475569' }}>Receipt #:</Box>
                 <Box sx={{ fontWeight: 700 }}>{order.receipt_number || '—'}</Box>
               </Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, whiteSpace: 'nowrap' }}>
                 <Box sx={{ color: '#475569' }}>Order ID:</Box>
                 <Box sx={{ fontWeight: 700 }}>{order.order_id || '—'}</Box>
               </Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, whiteSpace: 'nowrap' }}>
                 <Box sx={{ color: '#475569' }}>Accession #:</Box>
                 <Box sx={{ fontWeight: 700 }}>{order.accession_number || '—'}</Box>
               </Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, whiteSpace: 'nowrap' }}>
                 <Box sx={{ color: '#475569' }}>Method:</Box>
                 <Box sx={{ fontWeight: 700 }}>{order.payment_method || 'Cash'}</Box>
               </Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, whiteSpace: 'nowrap' }}>
                 <Box sx={{ color: '#475569' }}>Status:</Box>
                 <Box sx={{ fontWeight: 700 }}>{order.payment_status || 'Paid'}</Box>
               </Box>
