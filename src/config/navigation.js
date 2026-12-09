@@ -93,7 +93,6 @@ export const ROLE_NAVIGATION = {
   Doctor: [
     { label: 'Dashboard', path: '/doctor/dashboard', icon: DashboardIcon },
     { label: 'My Referred Patients', path: '/doctor/patients', icon: PeopleIcon },
-    { label: 'Patient DICOM Images', path: '/doctor/dicom-images', icon: VisibilityIcon },
     { label: 'Patient Test Reports', path: '/doctor/reports', icon: DescriptionIcon },
   ],
 };

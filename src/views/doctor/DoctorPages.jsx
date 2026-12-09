@@ -12,37 +12,26 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  FormControlLabel,
   Grid2 as Grid,
-  InputAdornment,
-  Slider,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material';
 import PeopleIcon from '@mui/icons-material/People';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
-import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary';
 import DescriptionIcon from '@mui/icons-material/Description';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import DownloadIcon from '@mui/icons-material/Download';
 import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import SearchIcon from '@mui/icons-material/Search';
-import api, { getAuthFileUrl } from '@/services/api';
+import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
-import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
@@ -53,7 +42,7 @@ import {
 } from '@/lib/pdf/radiologyReportPdf';
 import { stripHtmlToText } from '@/lib/utils/richText';
 import { useDebounce } from '@/hooks/useDebounce';
-import { formatBytes, formatDateTime } from '@/utils/format';
+import { formatDateTime } from '@/utils/format';
 
 export function DoctorDashboardPage() {
   const router = useRouter();
@@ -93,17 +82,12 @@ export function DoctorDashboardPage() {
         title={`Welcome, ${data?.doctor?.full_name || 'Doctor'}`}
         subtitle={
           [data?.doctor?.specialization, data?.doctor?.clinic_or_hospital].filter(Boolean).join(' · ') ||
-          'Referring Physician Portal — View your referred patients, DICOM images, and finalized test reports'
+          'Referring Physician Portal — View your referred patients and finalized diagnostic reports'
         }
         actions={
-          <>
-            <Button variant="outlined" startIcon={<PhotoLibraryIcon />} onClick={() => router.push('/doctor/dicom-images')}>
-              Patient DICOM Images
-            </Button>
-            <Button variant="contained" startIcon={<DescriptionIcon />} onClick={() => router.push('/doctor/reports')}>
-              Patient Test Reports
-            </Button>
-          </>
+          <Button variant="contained" startIcon={<DescriptionIcon />} onClick={() => router.push('/doctor/reports')}>
+            Patient Test Reports
+          </Button>
         }
       />
 
@@ -116,10 +100,10 @@ export function DoctorDashboardPage() {
       {data && (
         <>
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid size={{ xs: 6, md: 3 }}>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <StatCard title="Referred Patients" value={data.stats?.totalPatients || 0} icon={<PeopleIcon />} />
             </Grid>
-            <Grid size={{ xs: 6, md: 3 }}>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <StatCard
                 title="Waiting"
                 value={data.stats?.waitingCount || 0}
@@ -128,16 +112,7 @@ export function DoctorDashboardPage() {
                 color="warning.main"
               />
             </Grid>
-            <Grid size={{ xs: 6, md: 3 }}>
-              <StatCard
-                title="DICOM Studies"
-                value={data.stats?.totalStudies || 0}
-                subtitle={`Verified: ${data.stats?.verifiedStudies || 0}`}
-                icon={<PhotoLibraryIcon />}
-                color="info.main"
-              />
-            </Grid>
-            <Grid size={{ xs: 6, md: 3 }}>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <StatCard
                 title="Test Reports Ready"
                 value={data.stats?.finalizedReports || 0}
@@ -236,17 +211,7 @@ export function DoctorDashboardPage() {
                         </TableCell>
                         <TableCell align="right">
                           <Stack direction="row" spacing={0.8} justifyContent="flex-end">
-                            {p.study_db_id && (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                startIcon={<VisibilityIcon />}
-                                onClick={() => router.push(`/doctor/dicom-images?studyId=${p.study_db_id}`)}
-                              >
-                                DICOM
-                              </Button>
-                            )}
-                            {p.report_status === 'Finalized' && (
+                            {p.report_status === 'Finalized' ? (
                               <Button
                                 size="small"
                                 variant="contained"
@@ -256,6 +221,10 @@ export function DoctorDashboardPage() {
                               >
                                 Report
                               </Button>
+                            ) : (
+                              <Typography variant="caption" color="text.secondary">
+                                Pending
+                              </Typography>
                             )}
                           </Stack>
                         </TableCell>
@@ -311,7 +280,7 @@ export function DoctorPatientsPage() {
     <Box>
       <PageHeader
         title="My Referred Patients"
-        subtitle="Track your referred patients' scan status, open DICOM images, and review finalized diagnostic reports"
+        subtitle="Track your referred patients' scan status and review finalized diagnostic reports"
       />
       <Card>
         <CardContent>
@@ -364,7 +333,7 @@ export function DoctorPatientsPage() {
                   <TableCell>Radiologist</TableCell>
                   <TableCell>Status</TableCell>
                   <TableCell>Dates</TableCell>
-                  <TableCell align="right">DICOM &amp; Report</TableCell>
+                  <TableCell align="right">Report</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -408,21 +377,7 @@ export function DoctorPatientsPage() {
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
-                        {p.study_db_id ? (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={<VisibilityIcon />}
-                            onClick={() => router.push(`/doctor/dicom-images?studyId=${p.study_db_id}`)}
-                          >
-                            DICOM ({p.instance_count || 0})
-                          </Button>
-                        ) : (
-                          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center', mr: 1 }}>
-                            No DICOM yet
-                          </Typography>
-                        )}
-                        {p.report_status === 'Finalized' && (
+                        {p.report_status === 'Finalized' ? (
                           <Button
                             size="small"
                             variant="contained"
@@ -432,6 +387,10 @@ export function DoctorPatientsPage() {
                           >
                             Test Report
                           </Button>
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">
+                            Report Pending
+                          </Typography>
                         )}
                       </Stack>
                     </TableCell>
@@ -453,247 +412,7 @@ export function DoctorPatientsPage() {
   );
 }
 
-export function DoctorDicomImagesPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const [studies, setStudies] = useState([]);
-  const [selectedId, setSelectedId] = useState(searchParams.get('studyId') || '');
-  const [studyDetail, setStudyDetail] = useState(null);
-  const [error, setError] = useState('');
-  const [sliceIndex, setSliceIndex] = useState(0);
-  const [brightness, setBrightness] = useState(100);
-  const [contrast, setContrast] = useState(110);
-  const [zoom, setZoom] = useState(100);
-  const [invert, setInvert] = useState(false);
-
-  useEffect(() => {
-    api.get('/doctors/portal/studies').then((res) => {
-      const list = res.data.studies || [];
-      setStudies(list);
-      if (!selectedId && list.length > 0) {
-        setSelectedId(String(list[0].id));
-      }
-    });
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!selectedId) return;
-    setError('');
-    api
-      .get(`/doctors/portal/studies/${selectedId}`)
-      .then((res) => {
-        setStudyDetail(res.data);
-        setSliceIndex(0);
-      })
-      .catch((err) => {
-        setStudyDetail(null);
-        setError(err.response?.data?.message || 'Unable to load this study.');
-      });
-  }, [selectedId]);
-
-  const allFiles = studyDetail?.files || [];
-  const imageFiles = allFiles.filter((f) => (f.mime_type || '').startsWith('image/'));
-  const files = imageFiles.length > 0 ? imageFiles : allFiles;
-  const currentFile = files[sliceIndex] || null;
-  const isImage = currentFile && (currentFile.mime_type || '').startsWith('image/');
-  const currentFileUrl = currentFile ? (currentFile.signed_url || getAuthFileUrl(`/dicom/files/${currentFile.id}`)) : '';
-  const latestArchive = studyDetail?.archives?.[0] || null;
-
-  return (
-    <Box>
-      <PageHeader
-        title="Patient DICOM & CT Images"
-        subtitle="Inspect CT scan slices and download study archives for your referred patients"
-        actions={
-          <>
-            {latestArchive && (
-              <Button
-                variant="outlined"
-                startIcon={<DownloadIcon />}
-                href={getAuthFileUrl(`/dicom/archives/${latestArchive.id}/download`)}
-              >
-                Download Study ZIP
-              </Button>
-            )}
-            <Button variant="contained" startIcon={<DescriptionIcon />} onClick={() => router.push('/doctor/reports')}>
-              View Test Reports
-            </Button>
-          </>
-        }
-      />
-
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
-
-      <Grid container spacing={2.5}>
-        <Grid size={{ xs: 12, md: 3 }}>
-          <Card>
-            <CardContent>
-              <SearchableSelect
-                label="Select Referred Patient Study"
-                placeholder="Search patient name, ID, or test..."
-                value={selectedId}
-                onChange={(val) => setSelectedId(String(val))}
-                options={studies.map((s) => ({
-                  value: String(s.id),
-                  label: `${s.patient_name} — ${s.test_title_snapshot || s.study_description}`,
-                  sublabel: `${s.patient_id} · ${s.order_id || '—'} · ${s.instance_count} slices`,
-                }))}
-                sx={{ mb: 2.5 }}
-              />
-
-              <Typography variant="caption">Brightness ({brightness}%)</Typography>
-              <Slider size="small" min={30} max={200} value={brightness} onChange={(_, v) => setBrightness(v)} />
-              <Typography variant="caption">Contrast ({contrast}%)</Typography>
-              <Slider size="small" min={30} max={250} value={contrast} onChange={(_, v) => setContrast(v)} />
-              <Typography variant="caption">Zoom ({zoom}%)</Typography>
-              <Slider size="small" min={50} max={220} value={zoom} onChange={(_, v) => setZoom(v)} />
-              <FormControlLabel
-                control={<Switch checked={invert} onChange={(e) => setInvert(e.target.checked)} />}
-                label="Invert Grayscale"
-              />
-              <Button
-                size="small"
-                fullWidth
-                variant="outlined"
-                sx={{ mt: 1 }}
-                onClick={() => {
-                  setBrightness(100);
-                  setContrast(110);
-                  setZoom(100);
-                  setInvert(false);
-                }}
-              >
-                Reset Window/Level
-              </Button>
-
-              {studyDetail?.study && (
-                <>
-                  <Divider sx={{ my: 2 }} />
-                  <Typography variant="body2">
-                    <strong>Patient:</strong> {studyDetail.study.patient_name} ({studyDetail.study.age}y/
-                    {studyDetail.study.gender})
-                  </Typography>
-                  <Typography variant="caption" display="block">
-                    Patient ID: {studyDetail.study.patient_id}
-                  </Typography>
-                  <Box sx={{ mt: 0.6, mb: 0.4 }}>
-                    <OrderedTestsList
-                      orderedTests={studyDetail.study.ordered_tests}
-                      fallbackTitle={studyDetail.study.test_title_snapshot || studyDetail.study.study_description}
-                      fallbackIds={studyDetail.study.test_id_snapshot}
-                    />
-                  </Box>
-                  <Typography variant="caption" display="block">
-                    Scanner: {studyDetail.study.manufacturer} ({studyDetail.study.machine_model})
-                  </Typography>
-                </>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid size={{ xs: 12, md: 9 }}>
-          <Card sx={{ bgcolor: '#020617', color: '#e2e8f0' }}>
-            <CardContent>
-              <Box
-                sx={{
-                  height: { xs: 280, sm: 380, md: 480 },
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  overflow: 'hidden',
-                  borderRadius: 0,
-                  bgcolor: '#000',
-                }}
-              >
-                {studyDetail?.study?.storage_status === 'Purged' ? (
-                  <Box sx={{ textAlign: 'center', p: 4, maxWidth: 460 }}>
-                    <Typography variant="h6" color="#fbbf24" gutterBottom>
-                      CT Images Purged (15-Day Retention Policy)
-                    </Typography>
-                    <Typography variant="body2" color="#cbd5e1">
-                      DICOM image files for this study were automatically removed after the 15-day storage retention window.
-                      Your patient&apos;s finalized radiology report remains permanently available in Test Reports.
-                    </Typography>
-                  </Box>
-                ) : currentFile ? (
-                  isImage ? (
-                    <Box
-                      component="img"
-                      src={currentFileUrl}
-                      alt={currentFile.original_name}
-                      sx={{
-                        maxWidth: '100%',
-                        maxHeight: '100%',
-                        transform: `scale(${zoom / 100})`,
-                        filter: `brightness(${brightness}%) contrast(${contrast}%) ${invert ? 'invert(1)' : ''}`,
-                      }}
-                    />
-                  ) : (
-                    <Box sx={{ textAlign: 'center', p: 4 }}>
-                      <Typography variant="h6" color="#38bdf8" gutterBottom>
-                        Raw DICOM File (.dcm)
-                      </Typography>
-                      <Typography variant="body2" color="#94a3b8" sx={{ mb: 2 }}>
-                        {currentFile.original_name} ({formatBytes(currentFile.file_size)})
-                      </Typography>
-                      <Button
-                        variant="contained"
-                        startIcon={<DownloadIcon />}
-                        href={currentFileUrl}
-                      >
-                        Download DICOM Slice
-                      </Button>
-                    </Box>
-                  )
-                ) : (
-                  <Typography color="#94a3b8">
-                    {studies.length === 0
-                      ? 'No DICOM studies available for your referred patients yet.'
-                      : 'Select a referred patient study to view CT slices.'}
-                  </Typography>
-                )}
-              </Box>
-
-              {files.length > 0 && (
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2 }}>
-                  <Typography variant="caption" color="#cbd5e1">
-                    Slice {sliceIndex + 1} of {files.length} — {currentFile?.original_name}
-                  </Typography>
-                  <Stack direction="row" spacing={1}>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={sliceIndex === 0}
-                      onClick={() => setSliceIndex((i) => Math.max(0, i - 1))}
-                    >
-                      Prev
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={sliceIndex >= files.length - 1}
-                      onClick={() => setSliceIndex((i) => Math.min(files.length - 1, i + 1))}
-                    >
-                      Next
-                    </Button>
-                  </Stack>
-                </Stack>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-    </Box>
-  );
-}
-
 export function DoctorTestReportsPage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [reports, setReports] = useState([]);
   const [branding, setBranding] = useState({});
@@ -734,7 +453,7 @@ export function DoctorTestReportsPage() {
     <Box>
       <PageHeader
         title="Patient Test Reports"
-        subtitle="Finalized radiology reports for your referred patients — view, print, or inspect linked DICOM scans"
+        subtitle="Finalized radiology reports for your referred patients — view, print, or download A4 PDF"
       />
 
       <Card>
@@ -816,16 +535,6 @@ export function DoctorTestReportsPage() {
                     <TableCell>{formatDateTime(r.finalized_at)}</TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.8} justifyContent="flex-end">
-                        {r.dicom_study_id && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={<VisibilityIcon />}
-                            onClick={() => router.push(`/doctor/dicom-images?studyId=${r.dicom_study_id}`)}
-                          >
-                            DICOM
-                          </Button>
-                        )}
                         <Button
                           size="small"
                           variant="contained"
@@ -858,15 +567,6 @@ export function DoctorTestReportsPage() {
           {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
         </DialogContent>
         <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
-          {viewReport?.dicom_study_id && (
-            <Button
-              variant="outlined"
-              startIcon={<VisibilityIcon />}
-              onClick={() => router.push(`/doctor/dicom-images?studyId=${viewReport.dicom_study_id}`)}
-            >
-              Open DICOM Images
-            </Button>
-          )}
           <Button
             variant="outlined"
             startIcon={<OpenInNewIcon />}

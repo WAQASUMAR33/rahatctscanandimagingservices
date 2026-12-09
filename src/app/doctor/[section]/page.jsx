@@ -17,10 +17,6 @@ const DoctorPatientsPage = dynamic(
   () => import('@/views/doctor/DoctorPages').then((m) => m.DoctorPatientsPage),
   { loading }
 );
-const DoctorDicomImagesPage = dynamic(
-  () => import('@/views/doctor/DoctorPages').then((m) => m.DoctorDicomImagesPage),
-  { loading }
-);
 const DoctorTestReportsPage = dynamic(
   () => import('@/views/doctor/DoctorPages').then((m) => m.DoctorTestReportsPage),
   { loading }
@@ -36,8 +32,6 @@ export default function DoctorSectionPage() {
         return <DoctorDashboardPage />;
       case 'patients':
         return <DoctorPatientsPage />;
-      case 'dicom-images':
-        return <DoctorDicomImagesPage />;
       case 'reports':
         return <DoctorTestReportsPage />;
       default:
