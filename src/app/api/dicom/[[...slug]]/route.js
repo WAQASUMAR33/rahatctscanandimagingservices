@@ -13,6 +13,11 @@ import { getDoctorProfileForUser, buildDoctorPatientScope } from '@/lib/database
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
 import {
+  fetchActiveUploadJobs,
+  markUploadJobCompleted,
+  upsertUploadJobProgress,
+} from '@/lib/database/ensureUploadProgressSchema';
+import {
   getStorageConfig,
   getClinicDateString,
   buildHostingerSignedUrl,
@@ -176,7 +181,8 @@ export async function GET(request, context) {
         params
       );
       await attachOrderTests(studies, 'order_db_id', { includeFees: false });
-      return NextResponse.json({ studies });
+      const activeUploads = await fetchActiveUploadJobs();
+      return NextResponse.json({ studies, activeUploads });
     } catch (err) {
       console.error('[DICOM] List studies error:', err);
       return NextResponse.json({ message: 'Failed to load DICOM studies.' }, { status: 500 });
@@ -690,6 +696,27 @@ export async function POST(request, context) {
     }
   }
 
+  // POST /api/dicom/bridge/progress — Live upload progress updates from Clinic Orthanc Auto-Bridge
+  if (slug.length === 2 && slug[0] === 'bridge' && slug[1] === 'progress') {
+    if (!isBridgeAuthorized(request)) {
+      return NextResponse.json({ message: 'Invalid or missing x-bridge-secret.' }, { status: 401 });
+    }
+    try {
+      const body = await request.json().catch(() => ({}));
+      if (!body.study_uid) {
+        return NextResponse.json({ message: 'study_uid is required.' }, { status: 400 });
+      }
+      const job = await upsertUploadJobProgress({
+        ...body,
+        source_type: body.source_type || 'Orthanc DICOM',
+      });
+      return NextResponse.json({ ok: true, job });
+    } catch (err) {
+      console.error('[DICOM Bridge] Progress error:', err);
+      return NextResponse.json({ message: 'Failed to update upload progress.' }, { status: 500 });
+    }
+  }
+
   // POST /api/dicom/bridge/register-study — Register Hitachi CT study uploaded by Clinic Orthanc Bridge to Hostinger
   if (slug.length === 2 && slug[0] === 'bridge' && slug[1] === 'register-study') {
     if (!isBridgeAuthorized(request)) {
@@ -712,6 +739,7 @@ export async function POST(request, context) {
         series_count = 1,
         storage_date,
         folder_rel,
+        upload_job_uid = '',
         files = [],
       } = body;
 
@@ -845,6 +873,8 @@ export async function POST(request, context) {
         );
       }
 
+      await markUploadJobCompleted(finalStudyUid, files.length);
+
       await logDicomEvent({
         level: matchedOrder ? 'INFO' : 'WARN',
         eventType: 'ORTHANC_BRIDGE_UPLOAD',
@@ -935,6 +965,26 @@ export async function POST(request, context) {
     }
   }
 
+  // POST /api/dicom/storage/progress — Live browser Hostinger upload progress (Admin & Technician)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'progress') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      const body = await request.json().catch(() => ({}));
+      if (!body.study_uid) {
+        return NextResponse.json({ message: 'study_uid is required.' }, { status: 400 });
+      }
+      const job = await upsertUploadJobProgress({
+        ...body,
+        source_type: body.source_type || 'Manual Import',
+      });
+      return NextResponse.json({ ok: true, job });
+    } catch (err) {
+      console.error('[DICOM Storage] Progress error:', err);
+      return NextResponse.json({ message: 'Failed to update upload progress.' }, { status: 500 });
+    }
+  }
+
   // POST /api/dicom/studies/register-remote — Register files uploaded directly to Hostinger
   if (slug.length === 2 && slug[0] === 'studies' && slug[1] === 'register-remote') {
     const auth = await requireAuth(request, ['Admin', 'Technician']);
@@ -959,6 +1009,7 @@ export async function POST(request, context) {
         series_count = 1,
         storage_date,
         folder_rel,
+        upload_job_uid = '',
         files = [],
       } = body;
 
@@ -1056,6 +1107,10 @@ export async function POST(request, context) {
 
       if (config) {
         await pool.query('UPDATE dicom_config SET last_successful_study_reception = NOW() WHERE id = ?', [config.id]);
+      }
+
+      if (upload_job_uid) {
+        await markUploadJobCompleted(upload_job_uid, files.length);
       }
 
       await logDicomEvent({

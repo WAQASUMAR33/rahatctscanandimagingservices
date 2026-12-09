@@ -14,6 +14,7 @@ import {
   DialogTitle,
   FormControl,
   Grid2 as Grid,
+  LinearProgress,
   MenuItem,
   Select,
   Snackbar,
@@ -37,6 +38,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LinkIcon from '@mui/icons-material/Link';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import api, { getAuthFileUrl } from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -166,6 +168,7 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
   const [importFiles, setImportFiles] = useState([]);
   const [importDesc, setImportDesc] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [priorityFilter, setPriorityFilter] = useState('All');
@@ -202,6 +205,26 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
     e.preventDefault();
     if (!importFiles.length) return;
     setUploading(true);
+    setUploadProgress({ uploaded: 0, total: importFiles.length, bytes: 0, stage: 'Preparing upload...' });
+    const uploadJobUid = `manual_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+    const reportManualProgress = (status, uploadedCount, bytesTotal, errorMessage = null) =>
+      api
+        .post('/dicom/storage/progress', {
+          study_uid: uploadJobUid,
+          patient_name_dicom: importOrder?.patient_name || '',
+          patient_id_dicom: importOrder?.patient_id || '',
+          accession_number: importOrder?.accession_number || '',
+          study_description: importDesc || importOrder?.test_title_snapshot || 'Hitachi CT Scan Study',
+          source_type: 'Manual Import',
+          total_slices: importFiles.length,
+          total_files: importFiles.length,
+          uploaded_files: uploadedCount,
+          uploaded_bytes: bytesTotal,
+          status,
+          error_message: errorMessage,
+        })
+        .catch(() => {});
+
     try {
       const modeRes = await api.get('/dicom/storage/mode').catch(() => ({ data: { storageMode: 'local' } }));
       const storageMode = modeRes.data?.storageMode || 'local';
@@ -211,6 +234,10 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
         const { uploadUrl, storageDate, folderRel } = tokenRes.data;
         const uploadedMeta = [];
         const batchSize = 5;
+        let bytesUploaded = 0;
+
+        setUploadProgress({ uploaded: 0, total: importFiles.length, bytes: 0, stage: 'Uploading CT images to storage...' });
+        await reportManualProgress('Uploading', 0, 0);
 
         for (let i = 0; i < importFiles.length; i += batchSize) {
           const batch = importFiles.slice(i, i + batchSize);
@@ -219,10 +246,26 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
           const upResp = await fetch(uploadUrl, { method: 'POST', body: fd });
           const upJson = await upResp.json().catch(() => ({}));
           if (!upResp.ok || !upJson.ok) {
-            throw new Error(upJson.message || `Hostinger upload failed (HTTP ${upResp.status}).`);
+            throw new Error(upJson.message || `Storage upload failed (HTTP ${upResp.status}).`);
           }
           uploadedMeta.push(...(upJson.files || []));
+          bytesUploaded += batch.reduce((sum, f) => sum + (f.size || 0), 0);
+          setUploadProgress({
+            uploaded: uploadedMeta.length,
+            total: importFiles.length,
+            bytes: bytesUploaded,
+            stage: 'Uploading CT images to storage...',
+          });
+          await reportManualProgress('Uploading', uploadedMeta.length, bytesUploaded);
         }
+
+        setUploadProgress({
+          uploaded: uploadedMeta.length,
+          total: importFiles.length,
+          bytes: bytesUploaded,
+          stage: 'Finalizing & linking study...',
+        });
+        await reportManualProgress('Registering', uploadedMeta.length, bytesUploaded);
 
         const regRes = await api.post('/dicom/studies/register-remote', {
           order_db_id: importOrder ? importOrder.id : '',
@@ -232,10 +275,12 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
           study_description: importDesc || importOrder?.test_title_snapshot || 'Hitachi CT Scan Study',
           storage_date: storageDate,
           folder_rel: folderRel,
+          upload_job_uid: uploadJobUid,
           files: uploadedMeta,
         });
         setSnackbar({ open: true, message: regRes.data.message, severity: 'success' });
       } else {
+        setUploadProgress({ uploaded: 0, total: importFiles.length, bytes: 0, stage: 'Uploading CT images...' });
         const formData = new FormData();
         if (importOrder) {
           formData.append('order_db_id', String(importOrder.id));
@@ -254,9 +299,11 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
       setImportDesc('');
       load();
     } catch (err) {
+      await reportManualProgress('Failed', uploadProgress?.uploaded || 0, uploadProgress?.bytes || 0, err.message);
       setSnackbar({ open: true, message: err.response?.data?.message || err.message || 'Manual import failed.', severity: 'error' });
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -379,6 +426,27 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
               <input type="file" hidden multiple accept=".dcm,.dicom,image/*" onChange={(e) => setImportFiles(Array.from(e.target.files || []))} />
             </Button>
             {importFiles.length > 0 && <Typography variant="body2" color="success.main" sx={{ mt: 1.5 }}>Selected {importFiles.length} file(s)</Typography>}
+            {uploading && uploadProgress && (
+              <Box sx={{ mt: 2, p: 1.5, bgcolor: '#f0f9ff', border: '1px solid #bae6fd', borderLeft: '4px solid #0b5574' }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                  <Typography variant="caption" fontWeight={700} color="primary.dark">
+                    {uploadProgress.stage}
+                  </Typography>
+                  <Typography variant="caption" fontWeight={700} color="primary.main">
+                    {uploadProgress.total > 0 ? Math.min(100, Math.round((uploadProgress.uploaded / uploadProgress.total) * 100)) : 0}%
+                  </Typography>
+                </Stack>
+                <LinearProgress
+                  variant={uploadProgress.total > 0 ? 'determinate' : 'indeterminate'}
+                  value={uploadProgress.total > 0 ? Math.min(100, Math.round((uploadProgress.uploaded / uploadProgress.total) * 100)) : 0}
+                  sx={{ height: 8, borderRadius: 0 }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ mt: 0.6, display: 'block' }}>
+                  {uploadProgress.uploaded} / {uploadProgress.total} file(s) uploaded
+                  {uploadProgress.bytes > 0 ? ` · ${formatBytes(uploadProgress.bytes)}` : ''}
+                </Typography>
+              </Box>
+            )}
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setImportOrder(null)}>Cancel</Button>
@@ -396,6 +464,8 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 
 export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [studies, setStudies] = useState([]);
+  const [activeUploads, setActiveUploads] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
   const [orders, setOrders] = useState([]);
   const [matchStudy, setMatchStudy] = useState(null);
   const [selectedOrderId, setSelectedOrderId] = useState('');
@@ -410,13 +480,29 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [dateTo, setDateTo] = useState('');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
-  const load = useCallback(async () => {
-    const params = mode === 'verify' ? { verificationStatus: 'Pending' } : {};
-    const res = await api.get('/dicom/studies', { params });
-    setStudies(res.data.studies || []);
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setRefreshing(true);
+    try {
+      const params = mode === 'verify' ? { verificationStatus: 'Pending' } : {};
+      const res = await api.get('/dicom/studies', { params });
+      setStudies(res.data.studies || []);
+      setActiveUploads(res.data.activeUploads || []);
+    } finally {
+      if (!silent) setRefreshing(false);
+    }
   }, [mode]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Smart auto-polling: every 3s while CT images are actively uploading, every 12s when idle
+  const hasLiveUpload = activeUploads.some((u) => u.status === 'Uploading' || u.status === 'Registering');
+  useEffect(() => {
+    const intervalMs = hasLiveUpload ? 3000 : 12000;
+    const timer = window.setInterval(() => {
+      load({ silent: true });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [hasLiveUpload, load]);
 
   const openMatchDialog = async (study) => {
     setMatchStudy(study);
@@ -483,7 +569,119 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
 
   return (
     <Box>
-      <PageHeader title={mode === 'verify' ? 'Image Verification Queue' : 'DICOM & Imaging Studies'} subtitle="Verify Hitachi CT image quality and package verified studies into ZIP archives" />
+      <PageHeader
+        title={mode === 'verify' ? 'Image Verification Queue' : 'DICOM & Imaging Studies'}
+        subtitle="Verify Hitachi CT image quality, monitor live image uploads, and package verified studies into ZIP archives"
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<RefreshIcon />}
+            disabled={refreshing}
+            onClick={() => load()}
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </Button>
+        }
+      />
+
+      {/* Live Upload Progress Banner — shown automatically whenever CT slices are uploading to cloud storage */}
+      {activeUploads.length > 0 && (
+        <Card
+          sx={{
+            mb: 2.5,
+            border: '1px solid #bae6fd',
+            borderLeft: '4px solid #0b5574',
+            bgcolor: '#f0f9ff',
+          }}
+        >
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+              <Stack direction="row" spacing={1.2} alignItems="center">
+                <CloudUploadIcon color="primary" />
+                <Box>
+                  <Typography variant="subtitle1" fontWeight={700} color="primary.dark">
+                    CT Study Upload in Progress ({activeUploads.length})
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Images are being uploaded to storage — progress refreshes automatically every 3 seconds
+                  </Typography>
+                </Box>
+              </Stack>
+              {hasLiveUpload && (
+                <Stack direction="row" spacing={0.8} alignItems="center">
+                  <Box className="rcsc-pulse-dot" sx={{ width: 9, height: 9, bgcolor: '#0d9488' }} />
+                  <Typography variant="caption" fontWeight={700} color="secondary.dark">
+                    LIVE
+                  </Typography>
+                </Stack>
+              )}
+            </Stack>
+
+            <Stack spacing={1.5}>
+              {activeUploads.map((job) => {
+                const total = Number(job.total_files || 0);
+                const uploaded = Number(job.uploaded_files || 0);
+                const pct = total > 0 ? Math.min(100, Math.round((uploaded / total) * 100)) : 0;
+                const isRegistering = job.status === 'Registering';
+                const isFailed = job.status === 'Failed';
+
+                return (
+                  <Box
+                    key={job.id || job.study_uid}
+                    sx={{
+                      p: 1.5,
+                      bgcolor: '#ffffff',
+                      border: isFailed ? '1px solid #fca5a5' : '1px solid #cbd5e1',
+                    }}
+                  >
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={0.5} sx={{ mb: 0.9 }}>
+                      <Box>
+                        <Typography variant="body2" fontWeight={700} color="text.primary">
+                          {job.patient_name_dicom || 'Incoming Hitachi CT Study'}
+                          {job.patient_id_dicom ? ` (${job.patient_id_dicom})` : ''}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {job.study_description || 'CT Study'} · {job.source_type || 'Orthanc DICOM'}
+                          {job.accession_number ? ` · Acc: ${job.accession_number}` : ''}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <Typography variant="caption" fontWeight={700} color={isFailed ? 'error.main' : 'primary.dark'}>
+                          {isFailed
+                            ? 'Upload Failed'
+                            : isRegistering
+                              ? 'Finalizing Study...'
+                              : `Uploading Images — ${pct}%`}
+                        </Typography>
+                      </Stack>
+                    </Stack>
+
+                    <LinearProgress
+                      variant={isFailed ? 'determinate' : isRegistering || total === 0 ? 'indeterminate' : 'determinate'}
+                      color={isFailed ? 'error' : isRegistering ? 'success' : 'primary'}
+                      value={pct}
+                      sx={{ height: 10, borderRadius: 0, bgcolor: '#e2e8f0' }}
+                    />
+
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" sx={{ mt: 0.7 }}>
+                      <Typography variant="caption" color={isFailed ? 'error.main' : 'text.secondary'}>
+                        {isFailed
+                          ? job.error_message || 'Upload interrupted — will retry automatically.'
+                          : `${uploaded} of ${total || '?'} file(s) uploaded${job.total_slices ? ` (${job.total_slices} CT slices)` : ''}${Number(job.uploaded_bytes) > 0 ? ` · ${formatBytes(Number(job.uploaded_bytes))}` : ''}`}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Updated: {formatDateTime(job.updated_at)}
+                      </Typography>
+                    </Stack>
+                  </Box>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardContent>
           <PatientFilterBar

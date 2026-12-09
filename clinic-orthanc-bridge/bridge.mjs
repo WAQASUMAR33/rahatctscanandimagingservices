@@ -205,6 +205,38 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
     `[Bridge] Uploading Study ${studyUid} (${orderedInstances.length} CT slice(s), Patient: ${patientTags.PatientName || 'Unknown'}, Acc: ${mainTags.AccessionNumber || '—'}) directly to Hostinger...`
   );
 
+  const filesPerSlice = (INCLUDE_PNG_PREVIEW ? 1 : 0) + (INCLUDE_RAW_DICOM ? 1 : 0);
+  const expectedTotalFiles = orderedInstances.length * Math.max(1, filesPerSlice);
+  let uploadedBytesTotal = 0;
+
+  const reportProgress = async (status, uploadedCount, errorMessage = null) => {
+    try {
+      await vercelApi('/dicom/bridge/progress', {
+        method: 'POST',
+        body: {
+          study_uid: studyUid,
+          orthanc_study_id: orthancStudyId,
+          patient_name_dicom: patientTags.PatientName || '',
+          patient_id_dicom: patientTags.PatientID || '',
+          accession_number: mainTags.AccessionNumber || '',
+          study_description: mainTags.StudyDescription || 'Hitachi CT Scan Study',
+          modality,
+          total_slices: orderedInstances.length,
+          total_files: expectedTotalFiles,
+          uploaded_files: uploadedCount,
+          uploaded_bytes: uploadedBytesTotal,
+          status,
+          error_message: errorMessage,
+        },
+      });
+    } catch (progErr) {
+      // Never abort a real CT upload because of a transient progress notification error
+      console.warn(`[Bridge] Progress update skipped (${status}): ${progErr.message}`);
+    }
+  };
+
+  await reportProgress('Uploading', 0);
+
   // 2. Download PNG preview + raw .dcm from Orthanc and upload directly to Hostinger in batches
   const uploadedFiles = [];
   let sliceCounter = 0;
@@ -212,6 +244,7 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
 
   const flushBatch = async () => {
     if (pendingBatch.length === 0) return;
+    const batchBytes = pendingBatch.reduce((sum, item) => sum + (item.buffer?.length || 0), 0);
     const saved = await uploadBatchToHostinger(uploadUrl, pendingBatch);
     for (let i = 0; i < saved.length; i += 1) {
       uploadedFiles.push({
@@ -220,73 +253,81 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
         slice_number: pendingBatch[i].sliceNumber,
       });
     }
+    uploadedBytesTotal += batchBytes;
     pendingBatch = [];
+    await reportProgress('Uploading', uploadedFiles.length);
   };
 
-  for (let idx = 0; idx < orderedInstances.length; idx += 1) {
-    const inst = orderedInstances[idx];
-    const numStr = String(idx + 1).padStart(4, '0');
+  try {
+    for (let idx = 0; idx < orderedInstances.length; idx += 1) {
+      const inst = orderedInstances[idx];
+      const numStr = String(idx + 1).padStart(4, '0');
 
-    // Rendered PNG preview for instant browser viewing by Radiologist / Doctor / Technician
-    if (INCLUDE_PNG_PREVIEW) {
-      try {
-        const pngBuf = await orthancFetch(`/instances/${inst.instId}/preview`, { responseType: 'buffer' });
+      // Rendered PNG preview for instant browser viewing by Radiologist / Doctor / Technician
+      if (INCLUDE_PNG_PREVIEW) {
+        try {
+          const pngBuf = await orthancFetch(`/instances/${inst.instId}/preview`, { responseType: 'buffer' });
+          sliceCounter += 1;
+          pendingBatch.push({
+            buffer: pngBuf,
+            mimeType: 'image/png',
+            fileName: `slice_${numStr}.png`,
+            sopUid: inst.sopUid,
+            sliceNumber: sliceCounter,
+          });
+          if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
+        } catch (err) {
+          console.warn(`[Bridge] Preview PNG skipped for instance ${inst.instId}: ${err.message}`);
+        }
+      }
+
+      // Raw DICOM (.dcm) for diagnostic workstation download & ZIP packaging
+      if (INCLUDE_RAW_DICOM) {
+        const dcmBuf = await orthancFetch(`/instances/${inst.instId}/file`, { responseType: 'buffer' });
         sliceCounter += 1;
         pendingBatch.push({
-          buffer: pngBuf,
-          mimeType: 'image/png',
-          fileName: `slice_${numStr}.png`,
+          buffer: dcmBuf,
+          mimeType: 'application/dicom',
+          fileName: `slice_${numStr}.dcm`,
           sopUid: inst.sopUid,
           sliceNumber: sliceCounter,
         });
         if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
-      } catch (err) {
-        console.warn(`[Bridge] Preview PNG skipped for instance ${inst.instId}: ${err.message}`);
       }
     }
+    await flushBatch();
+    await reportProgress('Registering', uploadedFiles.length);
 
-    // Raw DICOM (.dcm) for diagnostic workstation download & ZIP packaging
-    if (INCLUDE_RAW_DICOM) {
-      const dcmBuf = await orthancFetch(`/instances/${inst.instId}/file`, { responseType: 'buffer' });
-      sliceCounter += 1;
-      pendingBatch.push({
-        buffer: dcmBuf,
-        mimeType: 'application/dicom',
-        fileName: `slice_${numStr}.dcm`,
-        sopUid: inst.sopUid,
-        sliceNumber: sliceCounter,
-      });
-      if (pendingBatch.length >= BATCH_SIZE) await flushBatch();
-    }
+    // 3. Register uploaded study in live Vercel App -> Cloud DB
+    const regRes = await vercelApi('/dicom/bridge/register-study', {
+      method: 'POST',
+      body: {
+        study_uid: studyUid,
+        orthanc_study_id: orthancStudyId,
+        accession_number: mainTags.AccessionNumber || '',
+        patient_id_dicom: patientTags.PatientID || '',
+        patient_name_dicom: patientTags.PatientName || '',
+        study_description: mainTags.StudyDescription || 'Hitachi CT Scan Study',
+        modality,
+        manufacturer,
+        machine_model: machineModel,
+        series_count: seriesIds.length || 1,
+        storage_date: storageDate,
+        folder_rel: folderRel,
+        files: uploadedFiles,
+      },
+    });
+
+    syncedSet.add(orthancStudyId);
+    saveSyncedSet(syncedSet);
+
+    console.log(
+      `[Bridge] SUCCESS: Study ${studyUid} uploaded to Hostinger (${uploadedFiles.length} file(s), bucket ${storageDate}) -> ${regRes.matchStatus}${regRes.matchedOrderId ? ` (${regRes.matchedOrderId})` : ''}.`
+    );
+  } catch (uploadErr) {
+    await reportProgress('Failed', uploadedFiles.length, uploadErr.message);
+    throw uploadErr;
   }
-  await flushBatch();
-
-  // 3. Register uploaded study in live Vercel App -> Hostinger MySQL
-  const regRes = await vercelApi('/dicom/bridge/register-study', {
-    method: 'POST',
-    body: {
-      study_uid: studyUid,
-      orthanc_study_id: orthancStudyId,
-      accession_number: mainTags.AccessionNumber || '',
-      patient_id_dicom: patientTags.PatientID || '',
-      patient_name_dicom: patientTags.PatientName || '',
-      study_description: mainTags.StudyDescription || 'Hitachi CT Scan Study',
-      modality,
-      manufacturer,
-      machine_model: machineModel,
-      series_count: seriesIds.length || 1,
-      storage_date: storageDate,
-      folder_rel: folderRel,
-      files: uploadedFiles,
-    },
-  });
-
-  syncedSet.add(orthancStudyId);
-  saveSyncedSet(syncedSet);
-
-  console.log(
-    `[Bridge] SUCCESS: Study ${studyUid} uploaded to Hostinger (${uploadedFiles.length} file(s), bucket ${storageDate}) -> ${regRes.matchStatus}${regRes.matchedOrderId ? ` (${regRes.matchedOrderId})` : ''}.`
-  );
 }
 
 let polling = false;
