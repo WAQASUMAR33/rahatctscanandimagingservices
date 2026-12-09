@@ -275,18 +275,32 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
         )}
       </Box>
 
-      {/* 8. Pinned Bottom Electronic Signature, Clinical Note & Page Counter Footer */}
+      {/* 8. Pinned Bottom Electronic Signature, Clinical Notes List & Page Counter Footer */}
       <Box sx={{ mt: 3 }}>
         <Box sx={{ borderTop: '1.5px solid #000000', pt: 0.9, pb: 1.3 }}>
-          <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#000000', mb: 0.55 }}>
+          <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#000000', mb: 0.6 }}>
             Electronically Signed and Verified by Consultant, RADIOLOGIST {radiologistName}
             {qual}
           </Typography>
-          <Typography sx={{ fontSize: '0.72rem', color: '#1e293b', lineHeight: 1.45 }}>
-            <strong>Clinical Note:</strong> Findings are based on the current examination and are subject to its inherent
-            limitations. Clinical correlation is advised. Repeat or additional imaging may be performed if clinically
-            indicated. This report is intended for treatment purposes only and is not valid for medico-legal purposes.
+          <Typography sx={{ fontSize: '0.73rem', fontWeight: 700, color: '#0f172a', mb: 0.35 }}>
+            Clinical Notes:
           </Typography>
+          <Box
+            component="ul"
+            sx={{
+              m: 0,
+              pl: 2.2,
+              fontSize: '0.72rem',
+              color: '#1e293b',
+              lineHeight: 1.5,
+              '& li': { mb: 0.25 },
+              '& li:last-child': { mb: 0 },
+            }}
+          >
+            <li>Findings are based on the current examination and are subject to its inherent limitations.</li>
+            <li>Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated.</li>
+            <li>This report is intended for treatment purposes only and is not valid for medico-legal purposes.</li>
+          </Box>
         </Box>
         <Box sx={{ borderTop: '1.5px solid #000000', pt: 0.5, textAlign: 'center' }}>
           <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: '#000000' }}>

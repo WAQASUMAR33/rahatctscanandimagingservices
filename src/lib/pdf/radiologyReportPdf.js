@@ -77,7 +77,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const marginX = 12;
   const rightX = pageW - marginX; // 198 mm
   const contentW = rightX - marginX; // 186 mm
-  const maxContentY = 252; // reserve bottom space for electronic signature, clinical note & page counter
+  const maxContentY = 248; // reserve bottom space for electronic signature, clinical notes list & page counter
 
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const tagline = (branding.tagline || '').trim();
@@ -424,18 +424,21 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   }
 
   // =========================================================================
-  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, CLINICAL NOTE & PAGE NUMBER ON EVERY PAGE
+  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, CLINICAL NOTES LIST & PAGE NUMBER ON EVERY PAGE
   // =========================================================================
   const totalPages = doc.getNumberOfPages();
   const radiologistName = report.radiologist_name || 'Consultant Radiologist';
   const qual = report.radiologist_department ? ` (${report.radiologist_department})` : '';
   const signLine = `Electronically Signed and Verified by Consultant, RADIOLOGIST ${radiologistName}${qual}`;
-  const clinicalNoteBody =
-    'Findings are based on the current examination and are subject to its inherent limitations. Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated. This report is intended for treatment purposes only and is not valid for medico-legal purposes.';
+  const clinicalNotesList = [
+    'Findings are based on the current examination and are subject to its inherent limitations.',
+    'Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated.',
+    'This report is intended for treatment purposes only and is not valid for medico-legal purposes.',
+  ];
 
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
-    const sigTopY = pageH - 38;
+    const sigTopY = pageH - 42;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.45);
     doc.line(marginX, sigTopY, rightX, sigTopY);
@@ -445,11 +448,22 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     doc.setTextColor(0, 0, 0);
     doc.text(signLine, marginX, sigTopY + 5);
 
-    doc.setFont('helvetica', 'normal');
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Clinical Notes:', marginX, sigTopY + 10.2);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
     doc.setTextColor(30, 41, 59);
-    const noteLines = doc.splitTextToSize(`Clinical Note: ${clinicalNoteBody}`, contentW);
-    doc.text(noteLines, marginX, sigTopY + 10.2);
+    doc.setFillColor(30, 41, 59);
+    let ny = sigTopY + 14.4;
+    for (const point of clinicalNotesList) {
+      doc.circle(marginX + 2.2, ny - 0.9, 0.55, 'F');
+      const wrapped = doc.splitTextToSize(point, contentW - 5.5);
+      doc.text(wrapped, marginX + 4.8, ny);
+      ny += wrapped.length * 3.8 + 0.8;
+    }
 
     // Bottom horizontal line + centered page number ("1 of 1")
     const bottomRuleY = pageH - 12;
