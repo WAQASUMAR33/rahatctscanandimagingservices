@@ -51,7 +51,7 @@ const ORTHANC_URL = cfg('ORTHANC_URL', 'http://127.0.0.1:8042').replace(/\/+$/, 
 const ORTHANC_USERNAME = cfg('ORTHANC_USERNAME', 'orthanc');
 const ORTHANC_PASSWORD = cfg('ORTHANC_PASSWORD', 'orthanc');
 const POLL_INTERVAL_MS = Math.max(5, Number(cfg('POLL_INTERVAL_SECONDS', '10'))) * 1000;
-const BATCH_SIZE = Math.max(1, Math.min(10, Number(cfg('UPLOAD_BATCH_SIZE', '5'))));
+const BATCH_SIZE = Math.max(1, Math.min(20, Number(cfg('UPLOAD_BATCH_SIZE', '15'))));
 const INCLUDE_PNG_PREVIEW = cfg('INCLUDE_PNG_PREVIEW', 'true').toLowerCase() !== 'false';
 const INCLUDE_RAW_DICOM = cfg('INCLUDE_RAW_DICOM', 'true').toLowerCase() !== 'false';
 
@@ -119,24 +119,38 @@ async function vercelApi(apiPath, { method = 'GET', body = null } = {}) {
   return json;
 }
 
-async function uploadBatchToHostinger(uploadUrl, items) {
-  const fd = new FormData();
-  for (const item of items) {
-    const blob = new Blob([item.buffer], { type: item.mimeType });
-    fd.append('files[]', blob, item.fileName);
+async function uploadBatchToHostinger(uploadUrl, items, maxRetries = 4) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    try {
+      const fd = new FormData();
+      for (const item of items) {
+        const blob = new Blob([item.buffer], { type: item.mimeType });
+        fd.append('files[]', blob, item.fileName);
+      }
+      const res = await fetch(uploadUrl, { method: 'POST', body: fd });
+      const text = await res.text();
+      let json = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { ok: false, raw: text.slice(0, 300) };
+      }
+      if (!res.ok || !json.ok) {
+        throw new Error(json.message || `Hostinger upload failed (HTTP ${res.status})`);
+      }
+      return json.files || [];
+    } catch (err) {
+      lastErr = err;
+      if (String(err.message || '').toLowerCase().includes('expired')) throw err;
+      if (attempt < maxRetries) {
+        const delayMs = attempt * 3000;
+        console.warn(`[Bridge] Batch upload retry ${attempt}/${maxRetries - 1} in ${delayMs / 1000}s: ${err.message}`);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
   }
-  const res = await fetch(uploadUrl, { method: 'POST', body: fd });
-  const text = await res.text();
-  let json = {};
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = { ok: false, raw: text.slice(0, 300) };
-  }
-  if (!res.ok || !json.ok) {
-    throw new Error(json.message || `Hostinger upload failed (HTTP ${res.status})`);
-  }
-  return json.files || [];
+  throw lastErr;
 }
 
 async function syncSingleStudy(orthancStudyId, syncedSet) {
