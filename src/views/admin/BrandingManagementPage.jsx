@@ -24,10 +24,18 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import PrintIcon from '@mui/icons-material/Print';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import { useBranding } from '@/context/BrandingContext';
+import { useAuth } from '@/context/AuthContext';
+import {
+  downloadPatientSlipPdf,
+  openPatientSlipPdfTab,
+  printPatientSlipPdf,
+} from '@/lib/pdf/patientSlipPdf';
 
 const SAMPLE_PREVIEW_ORDER = {
   receipt_number: 'RCP-2026-0105',
@@ -35,10 +43,14 @@ const SAMPLE_PREVIEW_ORDER = {
   accession_number: 'ACC-2026-0105',
   patient_id: 'RCSC-2026-0105',
   patient_name: 'Sample Patient',
+  cnic_or_id: '34402-0000000-1',
   age: 42,
   gender: 'Male',
   phone: '+92-300-0000000',
+  address: 'Main City Road',
+  priority: 'Emergency',
   referred_by: 'Dr. Consultant',
+  clinical_history: 'H/O Headache\nRTA\nR/O Intracranial Bleed',
   test_id_snapshot: 'TST-0001, TST-0003',
   test_title_snapshot: 'CT Brain Plain + CT Chest (HRCT)',
   test_fee_snapshot: 17500,
@@ -50,12 +62,16 @@ const SAMPLE_PREVIEW_ORDER = {
   discount_reason: 'Referral',
   net_fee: 17000,
   amount_paid: 17000,
+  payment_status: 'Paid',
   payment_method: 'Cash',
+  registered_by_code: 'USR-0002',
   registered_by_name: 'Reception Desk',
+  registered_by_role: 'Receptionist',
 };
 
 export default function BrandingManagementPage() {
   const { setBranding: setGlobalBranding } = useBranding();
+  const { user } = useAuth();
   const [unlocked, setUnlocked] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [verifiedPassword, setVerifiedPassword] = useState('');
@@ -268,7 +284,7 @@ export default function BrandingManagementPage() {
       {branding && (
         <Grid container spacing={2.5} alignItems="flex-start">
           {/* LEFT COLUMN: Branding Form */}
-          <Grid size={{ xs: 12, lg: 7 }}>
+          <Grid size={{ xs: 12, lg: 6 }}>
             <Box component="form" onSubmit={handleSave}>
               <Stack spacing={2.5}>
                 {/* Logo Upload Card */}
@@ -462,24 +478,65 @@ export default function BrandingManagementPage() {
             </Box>
           </Grid>
 
-          {/* RIGHT COLUMN: Live Receipt Preview */}
-          <Grid size={{ xs: 12, lg: 5 }}>
+          {/* RIGHT COLUMN: Live A4 Patient Slip Report Preview */}
+          <Grid size={{ xs: 12, lg: 6 }}>
             <Card sx={{ position: { lg: 'sticky' }, top: { lg: 84 } }}>
               <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1.5 }}>
                   <Box>
                     <Typography variant="subtitle1" fontWeight={700}>
-                      Live Receipt Print Preview
+                      Live A4 Patient Slip Preview
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      All patient receipts will print using this branding data
+                      Prints as a native A4 PDF report using your saved branding
                     </Typography>
                   </Box>
-                  <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={() => window.print()}>
-                    Test Print
-                  </Button>
+                  <Stack direction="row" spacing={0.8} flexWrap="wrap">
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<PrintIcon />}
+                      onClick={() =>
+                        printPatientSlipPdf({
+                          branding,
+                          order: SAMPLE_PREVIEW_ORDER,
+                          printedByName: user?.full_name,
+                        })
+                      }
+                    >
+                      Print A4 Report
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<OpenInNewIcon />}
+                      onClick={() =>
+                        openPatientSlipPdfTab({
+                          branding,
+                          order: SAMPLE_PREVIEW_ORDER,
+                          printedByName: user?.full_name,
+                        })
+                      }
+                    >
+                      Open PDF
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<PictureAsPdfIcon />}
+                      onClick={() =>
+                        downloadPatientSlipPdf({
+                          branding,
+                          order: SAMPLE_PREVIEW_ORDER,
+                          printedByName: user?.full_name,
+                        })
+                      }
+                    >
+                      Download
+                    </Button>
+                  </Stack>
                 </Stack>
-                <PrintableReceipt branding={branding} order={SAMPLE_PREVIEW_ORDER} />
+                <PrintableReceipt branding={branding} order={SAMPLE_PREVIEW_ORDER} printedByName={user?.full_name} />
               </CardContent>
             </Card>
           </Grid>

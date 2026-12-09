@@ -38,6 +38,8 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import PrintIcon from '@mui/icons-material/Print';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -55,6 +57,12 @@ import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import RichTextDisplay from '@/components/RichTextDisplay';
+import { useAuth } from '@/context/AuthContext';
+import {
+  downloadPatientSlipPdf,
+  openPatientSlipPdfTab,
+  printPatientSlipPdf,
+} from '@/lib/pdf/patientSlipPdf';
 import { stripHtmlToText } from '@/lib/utils/richText';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatCurrency, formatDateTime } from '@/utils/format';
@@ -194,6 +202,7 @@ const INITIAL_REGISTRATION_FORM = {
 };
 
 export function RegisterPatientPage() {
+  const { user } = useAuth();
   const [activeTests, setActiveTests] = useState([]);
   const [referredDoctors, setReferredDoctors] = useState([]);
   const [technicians, setTechnicians] = useState([]);
@@ -732,14 +741,34 @@ export function RegisterPatientPage() {
         </Grid>
       </Box>
 
-      <Dialog open={Boolean(createdOrder)} onClose={() => setCreatedOrder(null)} maxWidth="sm" fullWidth>
-        <DialogTitle className="no-print">Patient Registration Receipt</DialogTitle>
-        <DialogContent dividers>
-          {createdOrder && <PrintableReceipt branding={branding} order={createdOrder} />}
+      <Dialog open={Boolean(createdOrder)} onClose={() => setCreatedOrder(null)} maxWidth="md" fullWidth>
+        <DialogTitle className="no-print">Official A4 Patient Slip — {createdOrder?.receipt_number}</DialogTitle>
+        <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
+          {createdOrder && <PrintableReceipt branding={branding} order={createdOrder} printedByName={user?.full_name} />}
         </DialogContent>
-        <DialogActions className="no-print">
-          <Button startIcon={<PrintIcon />} onClick={() => window.print()}>Print Receipt</Button>
-          <Button variant="contained" onClick={() => setCreatedOrder(null)}>Done</Button>
+        <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          <Button
+            variant="outlined"
+            startIcon={<OpenInNewIcon />}
+            onClick={() => openPatientSlipPdfTab({ branding, order: createdOrder, printedByName: user?.full_name })}
+          >
+            Open A4 PDF
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<PictureAsPdfIcon />}
+            onClick={() => downloadPatientSlipPdf({ branding, order: createdOrder, printedByName: user?.full_name })}
+          >
+            Download PDF
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            onClick={() => printPatientSlipPdf({ branding, order: createdOrder, printedByName: user?.full_name })}
+          >
+            Print A4 Report
+          </Button>
+          <Button variant="outlined" color="inherit" onClick={() => setCreatedOrder(null)}>Done</Button>
         </DialogActions>
       </Dialog>
     </Box>
@@ -1209,9 +1238,11 @@ export function ActiveTestCatalogPage() {
 }
 
 export function ReceiptsPage() {
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [branding, setBranding] = useState({});
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [printingId, setPrintingId] = useState(null);
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
@@ -1233,6 +1264,22 @@ export function ReceiptsPage() {
     const [rRes, bRes] = await Promise.all([api.get(`/patients/orders/${orderId}/receipt`), api.get('/branding')]);
     setBranding(bRes.data.branding || {});
     setSelectedReceipt(rRes.data.receipt);
+  };
+
+  const quickPrintA4 = async (orderId) => {
+    setPrintingId(orderId);
+    try {
+      const [rRes, bRes] = await Promise.all([api.get(`/patients/orders/${orderId}/receipt`), api.get('/branding')]);
+      const freshBranding = bRes.data.branding || branding;
+      setBranding(freshBranding);
+      await printPatientSlipPdf({
+        branding: freshBranding,
+        order: rRes.data.receipt,
+        printedByName: user?.full_name,
+      });
+    } finally {
+      setPrintingId(null);
+    }
   };
 
   return (
@@ -1284,7 +1331,22 @@ export function ReceiptsPage() {
                     <TableCell align="right">{formatCurrency(o.discount_amount)}</TableCell>
                     <TableCell align="right">{formatCurrency(o.amount_paid)}</TableCell>
                     <TableCell><StatusChip status={o.payment_status} /></TableCell>
-                    <TableCell align="right"><Button size="small" startIcon={<ReceiptLongIcon />} onClick={() => openReceipt(o.id)}>View / Print</Button></TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                        <Button size="small" variant="outlined" startIcon={<ReceiptLongIcon />} onClick={() => openReceipt(o.id)}>
+                          Preview
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          startIcon={<PrintIcon />}
+                          disabled={printingId === o.id}
+                          onClick={() => quickPrintA4(o.id)}
+                        >
+                          {printingId === o.id ? 'Preparing...' : 'Print A4'}
+                        </Button>
+                      </Stack>
+                    </TableCell>
                   </TableRow>
                 ))}
                 {filteredOrders.length === 0 && (
@@ -1296,14 +1358,34 @@ export function ReceiptsPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={Boolean(selectedReceipt)} onClose={() => setSelectedReceipt(null)} maxWidth="sm" fullWidth>
-        <DialogTitle className="no-print">Payment Receipt — {selectedReceipt?.receipt_number}</DialogTitle>
-        <DialogContent dividers>
-          {selectedReceipt && <PrintableReceipt branding={branding} order={selectedReceipt} />}
+      <Dialog open={Boolean(selectedReceipt)} onClose={() => setSelectedReceipt(null)} maxWidth="md" fullWidth>
+        <DialogTitle className="no-print">Official A4 Patient Slip — {selectedReceipt?.receipt_number}</DialogTitle>
+        <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
+          {selectedReceipt && <PrintableReceipt branding={branding} order={selectedReceipt} printedByName={user?.full_name} />}
         </DialogContent>
-        <DialogActions className="no-print">
-          <Button startIcon={<PrintIcon />} onClick={() => window.print()}>Print Receipt</Button>
-          <Button variant="contained" onClick={() => setSelectedReceipt(null)}>Close</Button>
+        <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          <Button
+            variant="outlined"
+            startIcon={<OpenInNewIcon />}
+            onClick={() => openPatientSlipPdfTab({ branding, order: selectedReceipt, printedByName: user?.full_name })}
+          >
+            Open A4 PDF
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<PictureAsPdfIcon />}
+            onClick={() => downloadPatientSlipPdf({ branding, order: selectedReceipt, printedByName: user?.full_name })}
+          >
+            Download PDF
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            onClick={() => printPatientSlipPdf({ branding, order: selectedReceipt, printedByName: user?.full_name })}
+          >
+            Print A4 Report
+          </Button>
+          <Button variant="outlined" color="inherit" onClick={() => setSelectedReceipt(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Box>

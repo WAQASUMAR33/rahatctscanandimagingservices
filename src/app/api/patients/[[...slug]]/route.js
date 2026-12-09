@@ -20,8 +20,10 @@ export async function GET(request, context) {
     try {
       const id = Number(slug[1]);
       const [[order]] = await pool.query(
-        `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.address, p.referred_by,
-                reg.full_name AS registered_by_name, authU.full_name AS discount_authorized_by_name
+        `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone,
+                p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+                reg.full_name AS registered_by_name, reg.user_id AS registered_by_code, reg.role AS registered_by_role,
+                authU.full_name AS discount_authorized_by_name
          FROM patient_orders po
          JOIN patients p ON p.id = po.patient_db_id
          LEFT JOIN users reg ON reg.id = po.registered_by
@@ -444,8 +446,10 @@ export async function POST(request, context) {
     await connection.commit();
 
     const [[orderDetail]] = await pool.query(
-      `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.referred_by, p.clinical_history,
-              u.full_name AS registered_by_name, t.full_name AS technician_name, r.full_name AS radiologist_name
+      `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone,
+              p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+              u.full_name AS registered_by_name, u.user_id AS registered_by_code, u.role AS registered_by_role,
+              t.full_name AS technician_name, r.full_name AS radiologist_name
        FROM patient_orders po
        JOIN patients p ON p.id = po.patient_db_id
        LEFT JOIN users u ON u.id = po.registered_by
