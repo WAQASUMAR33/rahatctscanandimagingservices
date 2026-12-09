@@ -7,5 +7,7 @@ uploads/
 hostinger-storage/config.php
 clinic-orthanc-bridge/bridge.env
 clinic-orthanc-bridge/synced_studies.json
+clinic-orthanc-bridge/bridge_resume.json
+clinic-orthanc-bridge/bridge.log
 *.log
 .DS_Store

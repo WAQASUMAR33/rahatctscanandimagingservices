@@ -8,15 +8,27 @@ import {
   Button,
   Card,
   CardContent,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControlLabel,
   Grid2 as Grid,
+  IconButton,
+  MenuItem,
   Snackbar,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -28,6 +40,12 @@ import AssignmentIndIcon from '@mui/icons-material/AssignmentInd';
 import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary';
 import DraftsIcon from '@mui/icons-material/Drafts';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
+import VerticalSplitIcon from '@mui/icons-material/VerticalSplit';
+import BookmarkAddIcon from '@mui/icons-material/BookmarkAdd';
+import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import EditIcon from '@mui/icons-material/Edit';
+import AddIcon from '@mui/icons-material/Add';
 import api, { getAuthFileUrl } from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -40,6 +58,565 @@ import RichTextEditor from '@/components/RichTextEditor';
 import RadiantDicomViewer from '@/components/RadiantDicomViewer';
 import { CT_FINDINGS_TEMPLATES, stripHtmlToText } from '@/lib/utils/richText';
 import { formatBytes, formatDateTime } from '@/utils/format';
+
+const TEMPLATE_CATEGORIES = [
+  'CT Brain',
+  'CT Chest / HRCT',
+  'CT Abdomen & Pelvis',
+  'CT KUB',
+  'CT Spine',
+  'CT Neck / ENT',
+  'CT Angiography',
+  'CT Limbs / 3D',
+  'General CT',
+];
+
+const DEFAULT_TECHNIQUE =
+  'Helical CT scan performed on Hitachi CT Scanner (Japan) with axial and multiplanar reconstructions.';
+
+function ReportTemplatesDialog({
+  open,
+  onClose,
+  templates = [],
+  onRefresh,
+  onApplyTemplate,
+  initialDraft = null,
+}) {
+  const [editingId, setEditingId] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [tplForm, setTplForm] = useState({
+    title: '',
+    category: 'CT Brain',
+    technique: DEFAULT_TECHNIQUE,
+    findings_html: '',
+    impression_html: '',
+    recommendations_html: '',
+    is_shared: true,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    if (initialDraft) {
+      setEditingId(null);
+      setTplForm({
+        title: initialDraft.title || '',
+        category: initialDraft.category || 'General CT',
+        technique: initialDraft.technique || DEFAULT_TECHNIQUE,
+        findings_html: initialDraft.findings || '',
+        impression_html: initialDraft.impression || '',
+        recommendations_html: initialDraft.recommendations || '',
+        is_shared: true,
+      });
+    } else {
+      setEditingId(null);
+      setTplForm({
+        title: '',
+        category: 'CT Brain',
+        technique: DEFAULT_TECHNIQUE,
+        findings_html: '',
+        impression_html: '',
+        recommendations_html: '',
+        is_shared: true,
+      });
+    }
+  }, [open, initialDraft]);
+
+  const startNew = () => {
+    setEditingId(null);
+    setError('');
+    setTplForm({
+      title: '',
+      category: 'CT Brain',
+      technique: DEFAULT_TECHNIQUE,
+      findings_html: '',
+      impression_html: '',
+      recommendations_html: '',
+      is_shared: true,
+    });
+  };
+
+  const startEdit = (tpl) => {
+    setEditingId(tpl.id);
+    setError('');
+    setTplForm({
+      title: tpl.title || '',
+      category: tpl.category || 'General CT',
+      technique: tpl.technique || '',
+      findings_html: tpl.findings_html || '',
+      impression_html: tpl.impression_html || '',
+      recommendations_html: tpl.recommendations_html || '',
+      is_shared: tpl.is_shared !== 0,
+    });
+  };
+
+  const handleSaveTemplate = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!tplForm.title.trim() || !stripHtmlToText(tplForm.findings_html)) {
+      setError('Template title and findings text are required.');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editingId) {
+        await api.patch(`/reports/templates/${editingId}`, tplForm);
+      } else {
+        await api.post('/reports/templates', tplForm);
+      }
+      await onRefresh();
+      startNew();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to save template.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl) => {
+    if (!window.confirm(`Delete custom template "${tpl.title}"?`)) return;
+    try {
+      await api.delete(`/reports/templates/${tpl.id}`);
+      if (editingId === tpl.id) startNew();
+      await onRefresh();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to delete template.');
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth PaperProps={{ sx: { borderRadius: 0 } }}>
+      <DialogTitle sx={{ fontWeight: 800, pb: 1 }}>
+        Custom CT Report Templates Manager
+      </DialogTitle>
+      <DialogContent dividers>
+        <Grid container spacing={2.5}>
+          {/* Left: Saved Templates Library */}
+          <Grid size={{ xs: 12, md: 5 }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+              <Typography variant="subtitle2" fontWeight={700}>
+                Saved Templates ({templates.length})
+              </Typography>
+              <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={startNew} sx={{ borderRadius: 0 }}>
+                New Template
+              </Button>
+            </Stack>
+            <Box sx={{ maxHeight: 480, overflowY: 'auto', border: '1px solid #e2e8f0' }}>
+              {templates.length === 0 ? (
+                <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>
+                  <Typography variant="body2">
+                    No custom saved templates yet. Create your frequently used normal/abnormal CT templates on the right!
+                  </Typography>
+                </Box>
+              ) : (
+                templates.map((tpl) => (
+                  <Box
+                    key={tpl.id}
+                    sx={{
+                      p: 1.4,
+                      borderBottom: '1px solid #e2e8f0',
+                      bgcolor: editingId === tpl.id ? '#f0f9ff' : '#ffffff',
+                      '&:hover': { bgcolor: editingId === tpl.id ? '#f0f9ff' : '#f8fafc' },
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography variant="body2" fontWeight={700} noWrap>
+                          {tpl.title}
+                        </Typography>
+                        <Stack direction="row" spacing={0.7} alignItems="center" sx={{ mt: 0.4 }} flexWrap="wrap">
+                          <Chip size="small" label={tpl.category || 'General CT'} sx={{ height: 20, fontSize: '0.68rem', borderRadius: 0 }} />
+                          <Typography variant="caption" color="text.secondary">
+                            {tpl.is_shared ? 'Shared' : 'Private'}
+                            {tpl.created_by_name ? ` · ${tpl.created_by_name}` : ''}
+                          </Typography>
+                        </Stack>
+                      </Box>
+                      <Stack direction="row" spacing={0.4}>
+                        {onApplyTemplate && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            onClick={() => {
+                              onApplyTemplate(tpl);
+                              onClose();
+                            }}
+                            sx={{ borderRadius: 0, minWidth: 'auto', px: 1, fontSize: '0.72rem' }}
+                          >
+                            Apply
+                          </Button>
+                        )}
+                        <Tooltip title="Edit Template">
+                          <IconButton size="small" onClick={() => startEdit(tpl)} sx={{ borderRadius: 0 }}>
+                            <EditIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Delete Template">
+                          <IconButton size="small" color="error" onClick={() => handleDeleteTemplate(tpl)} sx={{ borderRadius: 0 }}>
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </Stack>
+                    </Stack>
+                  </Box>
+                ))
+              )}
+            </Box>
+          </Grid>
+
+          {/* Right: Create / Edit Template Form */}
+          <Grid size={{ xs: 12, md: 7 }}>
+            <Box component="form" onSubmit={handleSaveTemplate}>
+              <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1.2 }}>
+                {editingId ? 'Edit Saved Template' : 'Create / Save New CT Template'}
+              </Typography>
+              {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+              <Grid container spacing={1.5}>
+                <Grid size={{ xs: 12, sm: 7 }}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    required
+                    label="Template Name"
+                    placeholder="e.g. Normal CT Brain Plain (Adult)"
+                    value={tplForm.title}
+                    onChange={(e) => setTplForm((p) => ({ ...p, title: e.target.value }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 5 }}>
+                  <TextField
+                    fullWidth
+                    select
+                    size="small"
+                    label="Category"
+                    value={tplForm.category}
+                    onChange={(e) => setTplForm((p) => ({ ...p, category: e.target.value }))}
+                  >
+                    {TEMPLATE_CATEGORIES.map((cat) => (
+                      <MenuItem key={cat} value={cat}>{cat}</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`tpl-tech-${editingId || 'new'}-${open}`}
+                    compact
+                    minHeight={56}
+                    label="Default Technique (Optional)"
+                    value={tplForm.technique}
+                    onChange={(val) => setTplForm((p) => ({ ...p, technique: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`tpl-find-${editingId || 'new'}-${open}`}
+                    required
+                    compact
+                    minHeight={135}
+                    label="Findings Template"
+                    placeholder="Write or dictate standard structured CT findings..."
+                    value={tplForm.findings_html}
+                    onChange={(val) => setTplForm((p) => ({ ...p, findings_html: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`tpl-imp-${editingId || 'new'}-${open}`}
+                    compact
+                    minHeight={72}
+                    label="Default Impression (Optional)"
+                    placeholder="Standard impression / conclusion..."
+                    value={tplForm.impression_html}
+                    onChange={(val) => setTplForm((p) => ({ ...p, impression_html: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={Boolean(tplForm.is_shared)}
+                        onChange={(e) => setTplForm((p) => ({ ...p, is_shared: e.target.checked }))}
+                      />
+                    }
+                    label="Share this template with all center Radiologists"
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <Stack direction="row" spacing={1.5}>
+                    <Button type="submit" variant="contained" startIcon={<SaveIcon />} disabled={saving} sx={{ borderRadius: 0 }}>
+                      {saving ? 'Saving...' : editingId ? 'Update Template' : 'Save Template'}
+                    </Button>
+                    {editingId && (
+                      <Button variant="outlined" onClick={startNew} sx={{ borderRadius: 0 }}>
+                        Cancel Edit
+                      </Button>
+                    )}
+                  </Stack>
+                </Grid>
+              </Grid>
+            </Box>
+          </Grid>
+        </Grid>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} sx={{ borderRadius: 0 }}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/**
+ * Compact Side-by-Side Split Report Editor Panel shown directly alongside RadiantDicomViewer.
+ */
+function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOpenTemplates, onSaveAsTemplate, onNotify }) {
+  const [existingReport, setExistingReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmFinalize, setConfirmFinalize] = useState(false);
+  const [form, setForm] = useState({
+    clinical_indication: '',
+    technique: DEFAULT_TECHNIQUE,
+    findings: '',
+    impression: '',
+    recommendations: '',
+  });
+
+  useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    setLoading(true);
+    api
+      .get(`/reports/by-order/${orderId}`)
+      .then((res) => {
+        if (!active) return;
+        const rep = res.data.report;
+        setExistingReport(rep);
+        if (rep) {
+          setForm({
+            clinical_indication: rep.clinical_indication || '',
+            technique: rep.technique || '',
+            findings: rep.findings || '',
+            impression: rep.impression || '',
+            recommendations: rep.recommendations || '',
+          });
+        } else {
+          setForm({
+            clinical_indication: study?.clinical_history || '',
+            technique: DEFAULT_TECHNIQUE,
+            findings: '',
+            impression: '',
+            recommendations: '',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId, study?.clinical_history]);
+
+  const applyCustomTemplate = (tpl) => {
+    setForm((prev) => ({
+      ...prev,
+      technique: tpl.technique && stripHtmlToText(tpl.technique) ? tpl.technique : prev.technique,
+      findings: tpl.findings_html || prev.findings,
+      impression: tpl.impression_html && stripHtmlToText(tpl.impression_html) ? tpl.impression_html : prev.impression,
+      recommendations:
+        tpl.recommendations_html && stripHtmlToText(tpl.recommendations_html)
+          ? tpl.recommendations_html
+          : prev.recommendations,
+    }));
+    onNotify?.(`Applied template "${tpl.title}"`, 'info');
+  };
+
+  const handleSave = async (status) => {
+    if (!orderId) return;
+    if (status === 'Finalized' && (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression))) {
+      setConfirmFinalize(false);
+      onNotify?.('Findings and Impression are required before finalizing.', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await api.post('/reports/save', {
+        order_db_id: Number(orderId),
+        study_db_id: studyId ? Number(studyId) : null,
+        ...form,
+        status,
+      });
+      setExistingReport(res.data.report);
+      setConfirmFinalize(false);
+      onNotify?.(res.data.message, 'success');
+    } catch (err) {
+      onNotify?.(err.response?.data?.message || 'Failed to save report.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isLocked = existingReport?.status === 'Finalized';
+
+  return (
+    <Box
+      sx={{
+        height: { xs: 'auto', lg: 'calc(100vh - 108px)' },
+        minHeight: 580,
+        display: 'flex',
+        flexDirection: 'column',
+        bgcolor: '#ffffff',
+        border: '1px solid #cbd5e1',
+      }}
+    >
+      {/* Panel Header */}
+      <Box sx={{ px: 1.75, py: 1.2, bgcolor: '#0b5574', color: '#ffffff' }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="subtitle2" fontWeight={800} noWrap>
+              LIVE SPLIT REPORT — {study?.patient_name || study?.patient_name_dicom || 'Patient'}
+            </Typography>
+            <Typography variant="caption" sx={{ color: '#bae6fd', display: 'block' }} noWrap>
+              {study?.order_id || `Order #${orderId}`} · {study?.test_title_snapshot || study?.study_description || 'CT Scan'}
+            </Typography>
+          </Box>
+          <Stack direction="row" spacing={0.75} alignItems="center">
+            <StatusChip status={existingReport?.status || study?.scan_status || 'Pending'} />
+            {!isLocked && (
+              <Tooltip title="Save Current Text as Custom Template">
+                <IconButton
+                  size="small"
+                  onClick={() => onSaveAsTemplate?.(form, study?.test_title_snapshot)}
+                  sx={{ color: '#e0f2fe', borderRadius: 0 }}
+                >
+                  <BookmarkAddIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
+        </Stack>
+      </Box>
+
+      {/* Scrollable Editor Body */}
+      <Box sx={{ flex: 1, overflowY: 'auto', p: 1.75 }}>
+        {loading ? (
+          <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
+            Loading report draft...
+          </Typography>
+        ) : (
+          <Stack spacing={1.75}>
+            {isLocked && (
+              <Alert severity="success" sx={{ py: 0.4 }}>
+                Report <strong>{existingReport.report_id}</strong> is finalized &amp; locked.
+              </Alert>
+            )}
+            <RichTextEditor
+              key={`split-${orderId}-ind`}
+              compact
+              minHeight={58}
+              disabled={isLocked}
+              label="Clinical Indication"
+              placeholder="Clinical history / reason for CT..."
+              value={form.clinical_indication}
+              onChange={(val) => setForm((p) => ({ ...p, clinical_indication: val }))}
+            />
+            <RichTextEditor
+              key={`split-${orderId}-tech`}
+              compact
+              minHeight={58}
+              disabled={isLocked}
+              label="Technique"
+              value={form.technique}
+              onChange={(val) => setForm((p) => ({ ...p, technique: val }))}
+            />
+            <RichTextEditor
+              key={`split-${orderId}-find`}
+              required
+              minHeight={185}
+              disabled={isLocked}
+              label="Radiological Findings"
+              placeholder="Dictate with mic or type structured CT findings while scrolling slices on the left..."
+              templates={CT_FINDINGS_TEMPLATES}
+              customTemplates={customTemplates}
+              onApplyFullTemplate={applyCustomTemplate}
+              onManageTemplates={onOpenTemplates}
+              value={form.findings}
+              onChange={(val) => setForm((p) => ({ ...p, findings: val }))}
+            />
+            <RichTextEditor
+              key={`split-${orderId}-imp`}
+              required
+              compact
+              minHeight={95}
+              disabled={isLocked}
+              label="Impression / Conclusion"
+              placeholder="Final diagnostic impression..."
+              value={form.impression}
+              onChange={(val) => setForm((p) => ({ ...p, impression: val }))}
+            />
+            <RichTextEditor
+              key={`split-${orderId}-rec`}
+              compact
+              minHeight={64}
+              disabled={isLocked}
+              label="Recommendations"
+              placeholder="Optional follow-up or clinical correlation..."
+              value={form.recommendations}
+              onChange={(val) => setForm((p) => ({ ...p, recommendations: val }))}
+            />
+          </Stack>
+        )}
+      </Box>
+
+      {/* Sticky Footer Action Bar */}
+      {!isLocked && (
+        <Box sx={{ px: 1.75, py: 1.2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
+          <Stack direction="row" spacing={1.2} justifyContent="space-between" alignItems="center">
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<SaveIcon />}
+              disabled={saving || loading}
+              onClick={() => handleSave('Draft')}
+              sx={{ borderRadius: 0 }}
+            >
+              Save Draft
+            </Button>
+            <Button
+              size="small"
+              variant="contained"
+              color="success"
+              startIcon={<CheckCircleIcon />}
+              disabled={saving || loading}
+              onClick={() => {
+                if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                  onNotify?.('Findings and Impression are required before finalizing.', 'warning');
+                  return;
+                }
+                setConfirmFinalize(true);
+              }}
+              sx={{ borderRadius: 0, fontWeight: 700 }}
+            >
+              Finalize &amp; Release
+            </Button>
+          </Stack>
+        </Box>
+      )}
+
+      <ConfirmDialog
+        open={confirmFinalize}
+        loading={saving}
+        title="Finalize Radiology Report?"
+        message="Finalizing locks this report against further edits and releases it immediately to Reception for printing and collection."
+        confirmLabel="Sign & Finalize"
+        confirmColor="success"
+        onCancel={() => setConfirmFinalize(false)}
+        onConfirm={() => handleSave('Finalized')}
+      />
+    </Box>
+  );
+}
 
 export function RadiologistDashboardPage() {
   const router = useRouter();
@@ -326,6 +903,24 @@ export function DicomViewerPage() {
   const [selectedId, setSelectedId] = useState(searchParams.get('studyId') || '');
   const [studyDetail, setStudyDetail] = useState(null);
   const [loadingStudy, setLoadingStudy] = useState(false);
+  const [splitReporting, setSplitReporting] = useState(searchParams.get('split') === '1');
+  const [customTemplates, setCustomTemplates] = useState([]);
+  const [templatesDialogOpen, setTemplatesDialogOpen] = useState(false);
+  const [templateSeedDraft, setTemplateSeedDraft] = useState(null);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const loadCustomTemplates = useCallback(async () => {
+    try {
+      const res = await api.get('/reports/templates');
+      setCustomTemplates(res.data.templates || []);
+    } catch {
+      // Ignore quietly
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCustomTemplates();
+  }, [loadCustomTemplates]);
 
   useEffect(() => {
     api.get('/dicom/studies').then((res) => {
@@ -352,53 +947,116 @@ export function DicomViewerPage() {
     };
   }, [selectedId]);
 
+  const linkedOrderId = studyDetail?.study?.order_db_id || null;
+  const showSplit = Boolean(splitReporting && linkedOrderId);
+
   return (
     <Box>
-      <RadiantDicomViewer
-        studyDetail={studyDetail}
-        loading={loadingStudy}
-        headerLeft={
-          <Box sx={{ minWidth: { xs: 240, sm: 340, md: 420 }, maxWidth: 520, flex: 1 }}>
-            <SearchableSelect
-              size="small"
-              placeholder="Search study by patient, ID, order, or CT test..."
-              value={selectedId}
-              onChange={(val) => setSelectedId(String(val))}
-              options={studies.map((s) => ({
-                value: String(s.id),
-                label: `${s.patient_name || s.patient_name_dicom || 'Unmatched'} — ${s.test_title_snapshot || s.study_description || 'CT Study'}`,
-                sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'} · ${s.file_count || 0} files`,
-              }))}
-              sx={{
-                '& .MuiOutlinedInput-root': {
-                  bgcolor: '#0f172a',
-                  color: '#f8fafc',
-                  fontSize: '0.82rem',
-                  borderRadius: 0,
-                  '& fieldset': { borderColor: '#334155' },
-                  '&:hover fieldset': { borderColor: '#38bdf8' },
-                  '&.Mui-focused fieldset': { borderColor: '#38bdf8' },
-                },
-                '& .MuiSvgIcon-root': { color: '#94a3b8' },
-                '& input::placeholder': { color: '#94a3b8', opacity: 1 },
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, lg: showSplit ? 7 : 12 }}>
+          <RadiantDicomViewer
+            studyDetail={studyDetail}
+            loading={loadingStudy}
+            compactMode={showSplit}
+            headerLeft={
+              <Box sx={{ minWidth: { xs: 220, sm: 300, md: showSplit ? 280 : 420 }, maxWidth: 520, flex: 1 }}>
+                <SearchableSelect
+                  size="small"
+                  placeholder="Search study by patient, ID, order, or CT test..."
+                  value={selectedId}
+                  onChange={(val) => setSelectedId(String(val))}
+                  options={studies.map((s) => ({
+                    value: String(s.id),
+                    label: `${s.patient_name || s.patient_name_dicom || 'Unmatched'} — ${s.test_title_snapshot || s.study_description || 'CT Study'}`,
+                    sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'} · ${s.file_count || 0} files`,
+                  }))}
+                  sx={{
+                    '& .MuiOutlinedInput-root': {
+                      bgcolor: '#0f172a',
+                      color: '#f8fafc',
+                      fontSize: '0.82rem',
+                      borderRadius: 0,
+                      '& fieldset': { borderColor: '#334155' },
+                      '&:hover fieldset': { borderColor: '#38bdf8' },
+                      '&.Mui-focused fieldset': { borderColor: '#38bdf8' },
+                    },
+                    '& .MuiSvgIcon-root': { color: '#94a3b8' },
+                    '& input::placeholder': { color: '#94a3b8', opacity: 1 },
+                  }}
+                />
+              </Box>
+            }
+            headerRight={
+              linkedOrderId ? (
+                <Stack direction="row" spacing={0.8}>
+                  <Button
+                    size="small"
+                    variant={showSplit ? 'contained' : 'outlined'}
+                    color={showSplit ? 'info' : 'inherit'}
+                    startIcon={<VerticalSplitIcon sx={{ fontSize: 17 }} />}
+                    onClick={() => setSplitReporting((v) => !v)}
+                    sx={{
+                      borderRadius: 0,
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      color: showSplit ? '#ffffff' : '#38bdf8',
+                      borderColor: '#38bdf8',
+                    }}
+                  >
+                    {showSplit ? 'Close Split Report' : 'Split Report Editor'}
+                  </Button>
+                  {!showSplit && (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<EditNoteIcon sx={{ fontSize: 17 }} />}
+                      onClick={() => router.push(`/radiologist/report-editor?orderId=${linkedOrderId}`)}
+                      sx={{ borderRadius: 0, fontSize: '0.75rem', fontWeight: 700 }}
+                    >
+                      Full Report Editor
+                    </Button>
+                  )}
+                </Stack>
+              ) : null
+            }
+          />
+        </Grid>
+
+        {showSplit && (
+          <Grid size={{ xs: 12, lg: 5 }}>
+            <SplitReportEditorPanel
+              orderId={linkedOrderId}
+              studyId={studyDetail?.study?.id}
+              study={studyDetail?.study}
+              customTemplates={customTemplates}
+              onOpenTemplates={() => {
+                setTemplateSeedDraft(null);
+                setTemplatesDialogOpen(true);
               }}
+              onSaveAsTemplate={(draftForm, testTitle) => {
+                setTemplateSeedDraft({
+                  title: testTitle ? `${testTitle} Template` : '',
+                  ...draftForm,
+                });
+                setTemplatesDialogOpen(true);
+              }}
+              onNotify={(message, severity = 'success') => setSnackbar({ open: true, message, severity })}
             />
-          </Box>
-        }
-        headerRight={
-          studyDetail?.study?.order_db_id ? (
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<EditNoteIcon sx={{ fontSize: 17 }} />}
-              onClick={() => router.push(`/radiologist/report-editor?orderId=${studyDetail.study.order_db_id}`)}
-              sx={{ borderRadius: 0, fontSize: '0.76rem', fontWeight: 700 }}
-            >
-              Open in Report Editor
-            </Button>
-          ) : null
-        }
+          </Grid>
+        )}
+      </Grid>
+
+      <ReportTemplatesDialog
+        open={templatesDialogOpen}
+        onClose={() => setTemplatesDialogOpen(false)}
+        templates={customTemplates}
+        onRefresh={loadCustomTemplates}
+        initialDraft={templateSeedDraft}
       />
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }
@@ -410,7 +1068,7 @@ export function ReportEditorPage() {
   const [existingReport, setExistingReport] = useState(null);
   const [form, setForm] = useState({
     clinical_indication: '',
-    technique: 'Helical CT scan performed on Hitachi CT Scanner (Japan) with axial and multiplanar reconstructions.',
+    technique: DEFAULT_TECHNIQUE,
     findings: '',
     impression: '',
     recommendations: '',
@@ -418,6 +1076,27 @@ export function ReportEditorPage() {
   const [saving, setSaving] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  // Custom Saved Templates + Side-by-Side Split CT Viewer
+  const [customTemplates, setCustomTemplates] = useState([]);
+  const [templatesDialogOpen, setTemplatesDialogOpen] = useState(false);
+  const [templateSeedDraft, setTemplateSeedDraft] = useState(null);
+  const [showSplitViewer, setShowSplitViewer] = useState(false);
+  const [splitStudyDetail, setSplitStudyDetail] = useState(null);
+  const [loadingSplitStudy, setLoadingSplitStudy] = useState(false);
+
+  const loadCustomTemplates = useCallback(async () => {
+    try {
+      const res = await api.get('/reports/templates');
+      setCustomTemplates(res.data.templates || []);
+    } catch {
+      // Ignore quietly
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCustomTemplates();
+  }, [loadCustomTemplates]);
 
   useEffect(() => {
     api.get('/patients/orders').then((res) => {
@@ -445,7 +1124,7 @@ export function ReportEditorPage() {
       } else {
         setForm({
           clinical_indication: selectedOrder?.clinical_history || '',
-          technique: 'Helical CT scan performed on Hitachi CT Scanner (Japan) with axial and multiplanar reconstructions.',
+          technique: DEFAULT_TECHNIQUE,
           findings: '',
           impression: '',
           recommendations: '',
@@ -453,6 +1132,41 @@ export function ReportEditorPage() {
       }
     });
   }, [selectedOrderId, selectedOrder?.clinical_history]);
+
+  // Load linked CT DICOM study automatically when Split CT Viewer is toggled on
+  useEffect(() => {
+    if (!showSplitViewer || !selectedOrder?.study_db_id) {
+      setSplitStudyDetail(null);
+      return undefined;
+    }
+    let active = true;
+    setLoadingSplitStudy(true);
+    api
+      .get(`/dicom/studies/${selectedOrder.study_db_id}`)
+      .then((res) => {
+        if (active) setSplitStudyDetail(res.data);
+      })
+      .finally(() => {
+        if (active) setLoadingSplitStudy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showSplitViewer, selectedOrder?.study_db_id]);
+
+  const applyCustomTemplate = (tpl) => {
+    setForm((prev) => ({
+      ...prev,
+      technique: tpl.technique && stripHtmlToText(tpl.technique) ? tpl.technique : prev.technique,
+      findings: tpl.findings_html || prev.findings,
+      impression: tpl.impression_html && stripHtmlToText(tpl.impression_html) ? tpl.impression_html : prev.impression,
+      recommendations:
+        tpl.recommendations_html && stripHtmlToText(tpl.recommendations_html)
+          ? tpl.recommendations_html
+          : prev.recommendations,
+    }));
+    setSnackbar({ open: true, message: `Applied custom template "${tpl.title}".`, severity: 'info' });
+  };
 
   const handleSave = async (status) => {
     if (!selectedOrderId) return;
@@ -484,141 +1198,216 @@ export function ReportEditorPage() {
   };
 
   const isLocked = existingReport?.status === 'Finalized';
+  const splitActive = Boolean(showSplitViewer && selectedOrder?.study_db_id);
 
   return (
     <Box>
-      <PageHeader title="Radiology Report Editor" subtitle="Author draft findings or sign & finalize clinical reports (Radiologist exclusive)" />
-      <Card>
-        <CardContent>
-          <Grid container spacing={2.5}>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <SearchableSelect
-                size="medium"
-                label="Select Patient & Scan Order"
-                placeholder="Search order #, patient name, or test..."
-                value={selectedOrderId}
-                onChange={(val) => setSelectedOrderId(String(val))}
-                options={orders.map((o) => ({
-                  value: String(o.id),
-                  label: `${o.order_id} — ${o.patient_name}${o.guardian_name ? ` (${[o.guardian_relation, o.guardian_name].filter(Boolean).join(' ')})` : ''} (${o.patient_id})`,
-                  sublabel: o.test_title_snapshot,
-                }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              {selectedOrder && (
-                <Box sx={{ p: 1.5, bgcolor: '#f8fafc', borderRadius: 0, border: '1px solid #e2e8f0' }}>
-                  <Typography variant="body2" sx={{ mb: 0.5 }}>
-                    <strong>{selectedOrder.patient_name}</strong>
-                    {selectedOrder.guardian_name && (
-                      <Box component="span" sx={{ color: 'text.secondary', ml: 0.5 }}>
-                        ({[selectedOrder.guardian_relation, selectedOrder.guardian_name].filter(Boolean).join(' ')})
-                      </Box>
-                    )}{' '}
-                    ({selectedOrder.age}y / {selectedOrder.gender}) ·{' '}
-                    <StatusChip status={existingReport?.status || selectedOrder.scan_status} />
-                  </Typography>
-                  <OrderedTestsList
-                    orderedTests={selectedOrder.ordered_tests}
-                    fallbackTitle={selectedOrder.test_title_snapshot}
-                    fallbackIds={selectedOrder.test_id_snapshot}
-                  />
-                </Box>
-              )}
-            </Grid>
-            {isLocked && <Grid size={{ xs: 12 }}><Alert severity="success">Report <strong>{existingReport.report_id}</strong> is finalized and locked.</Alert></Grid>}
-            <Grid size={{ xs: 12 }}>
-              <RichTextEditor
-                key={`${selectedOrderId}-indication`}
-                compact
-                minHeight={72}
-                disabled={isLocked}
-                label="Clinical Indication"
-                placeholder="Enter clinical history, symptoms, or reason for scan..."
-                value={form.clinical_indication}
-                onChange={(val) => setForm((prev) => ({ ...prev, clinical_indication: val }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <RichTextEditor
-                key={`${selectedOrderId}-technique`}
-                compact
-                minHeight={72}
-                disabled={isLocked}
-                label="Imaging Technique (Hitachi CT)"
-                placeholder="Enter CT acquisition protocol, contrast details, and reconstructions..."
-                value={form.technique}
-                onChange={(val) => setForm((prev) => ({ ...prev, technique: val }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <RichTextEditor
-                key={`${selectedOrderId}-findings`}
-                required
-                minHeight={230}
-                disabled={isLocked}
-                label="Radiological Findings"
-                helperText="Use headings, bullet points, bold highlights, or insert a CT template"
-                placeholder="Document detailed anatomical findings, measurements, and observations..."
-                templates={CT_FINDINGS_TEMPLATES}
-                value={form.findings}
-                onChange={(val) => setForm((prev) => ({ ...prev, findings: val }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <RichTextEditor
-                key={`${selectedOrderId}-impression`}
-                required
-                minHeight={125}
-                disabled={isLocked}
-                label="Impression / Conclusion"
-                helperText="Summarize key diagnostic conclusions clearly"
-                placeholder="Enter numbered or bulleted final diagnostic impression..."
-                value={form.impression}
-                onChange={(val) => setForm((prev) => ({ ...prev, impression: val }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <RichTextEditor
-                key={`${selectedOrderId}-recommendations`}
-                compact
-                minHeight={85}
-                disabled={isLocked}
-                label="Recommendations"
-                placeholder="Optional follow-up imaging, clinical correlation, or specialist referral notes..."
-                value={form.recommendations}
-                onChange={(val) => setForm((prev) => ({ ...prev, recommendations: val }))}
-              />
-            </Grid>
-            {!isLocked && (
-              <Grid size={{ xs: 12 }}>
-                <Stack direction="row" spacing={2}>
-                  <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
-                  <Button
-                    variant="contained"
-                    color="success"
-                    startIcon={<CheckCircleIcon />}
-                    disabled={saving || !selectedOrderId}
-                    onClick={() => {
-                      if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
-                        setSnackbar({
-                          open: true,
-                          message: 'Radiological Findings and Impression are required before finalizing the report.',
-                          severity: 'warning',
-                        });
-                        return;
-                      }
-                      setConfirmFinalize(true);
-                    }}
-                  >
-                    Finalize &amp; Release Report
-                  </Button>
-                </Stack>
-              </Grid>
+      <PageHeader
+        title="Radiology Report Editor"
+        subtitle="Author draft findings with Voice Dictation & Custom CT Templates, or inspect scans side-by-side"
+        actions={
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {selectedOrder?.study_db_id && (
+              <Button
+                variant={splitActive ? 'contained' : 'outlined'}
+                color="info"
+                startIcon={<VerticalSplitIcon />}
+                onClick={() => setShowSplitViewer((v) => !v)}
+              >
+                {splitActive ? 'Hide Split CT Viewer' : 'Split CT Viewer'}
+              </Button>
             )}
+            <Button
+              variant="outlined"
+              startIcon={<BookmarkAddIcon />}
+              disabled={!stripHtmlToText(form.findings)}
+              onClick={() => {
+                setTemplateSeedDraft({
+                  title: selectedOrder?.test_title_snapshot ? `${selectedOrder.test_title_snapshot} Template` : '',
+                  ...form,
+                });
+                setTemplatesDialogOpen(true);
+              }}
+            >
+              Save as Template
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<LibraryBooksIcon />}
+              onClick={() => {
+                setTemplateSeedDraft(null);
+                setTemplatesDialogOpen(true);
+              }}
+            >
+              Templates ({customTemplates.length})
+            </Button>
+          </Stack>
+        }
+      />
+
+      <Grid container spacing={2}>
+        {splitActive && (
+          <Grid size={{ xs: 12, lg: 6 }}>
+            <Box sx={{ position: { lg: 'sticky' }, top: { lg: 12 } }}>
+              <RadiantDicomViewer
+                studyDetail={splitStudyDetail}
+                loading={loadingSplitStudy}
+                compactMode
+                containerHeight="calc(100vh - 120px)"
+              />
+            </Box>
           </Grid>
-        </CardContent>
-      </Card>
+        )}
+
+        <Grid size={{ xs: 12, lg: splitActive ? 6 : 12 }}>
+          <Card>
+            <CardContent>
+              <Grid container spacing={2.5}>
+                <Grid size={{ xs: 12, sm: splitActive ? 12 : 6 }}>
+                  <SearchableSelect
+                    size="medium"
+                    label="Select Patient & Scan Order"
+                    placeholder="Search order #, patient name, or test..."
+                    value={selectedOrderId}
+                    onChange={(val) => setSelectedOrderId(String(val))}
+                    options={orders.map((o) => ({
+                      value: String(o.id),
+                      label: `${o.order_id} — ${o.patient_name}${o.guardian_name ? ` (${[o.guardian_relation, o.guardian_name].filter(Boolean).join(' ')})` : ''} (${o.patient_id})`,
+                      sublabel: o.test_title_snapshot,
+                    }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: splitActive ? 12 : 6 }}>
+                  {selectedOrder && (
+                    <Box sx={{ p: 1.5, bgcolor: '#f8fafc', borderRadius: 0, border: '1px solid #e2e8f0' }}>
+                      <Typography variant="body2" sx={{ mb: 0.5 }}>
+                        <strong>{selectedOrder.patient_name}</strong>
+                        {selectedOrder.guardian_name && (
+                          <Box component="span" sx={{ color: 'text.secondary', ml: 0.5 }}>
+                            ({[selectedOrder.guardian_relation, selectedOrder.guardian_name].filter(Boolean).join(' ')})
+                          </Box>
+                        )}{' '}
+                        ({selectedOrder.age}y / {selectedOrder.gender}) ·{' '}
+                        <StatusChip status={existingReport?.status || selectedOrder.scan_status} />
+                      </Typography>
+                      <OrderedTestsList
+                        orderedTests={selectedOrder.ordered_tests}
+                        fallbackTitle={selectedOrder.test_title_snapshot}
+                        fallbackIds={selectedOrder.test_id_snapshot}
+                      />
+                    </Box>
+                  )}
+                </Grid>
+                {isLocked && <Grid size={{ xs: 12 }}><Alert severity="success">Report <strong>{existingReport.report_id}</strong> is finalized and locked.</Alert></Grid>}
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`${selectedOrderId}-indication`}
+                    compact
+                    minHeight={72}
+                    disabled={isLocked}
+                    label="Clinical Indication"
+                    placeholder="Enter clinical history, symptoms, or reason for scan..."
+                    value={form.clinical_indication}
+                    onChange={(val) => setForm((prev) => ({ ...prev, clinical_indication: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`${selectedOrderId}-technique`}
+                    compact
+                    minHeight={72}
+                    disabled={isLocked}
+                    label="Imaging Technique (Hitachi CT)"
+                    placeholder="Enter CT acquisition protocol, contrast details, and reconstructions..."
+                    value={form.technique}
+                    onChange={(val) => setForm((prev) => ({ ...prev, technique: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`${selectedOrderId}-findings`}
+                    required
+                    minHeight={splitActive ? 190 : 230}
+                    disabled={isLocked}
+                    label="Radiological Findings"
+                    helperText="Click Voice Dictate to speak findings, or insert a Saved/Standard CT Template"
+                    placeholder="Document detailed anatomical findings, measurements, and observations..."
+                    templates={CT_FINDINGS_TEMPLATES}
+                    customTemplates={customTemplates}
+                    onApplyFullTemplate={applyCustomTemplate}
+                    onManageTemplates={() => {
+                      setTemplateSeedDraft(null);
+                      setTemplatesDialogOpen(true);
+                    }}
+                    value={form.findings}
+                    onChange={(val) => setForm((prev) => ({ ...prev, findings: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`${selectedOrderId}-impression`}
+                    required
+                    minHeight={125}
+                    disabled={isLocked}
+                    label="Impression / Conclusion"
+                    helperText="Summarize key diagnostic conclusions clearly (Voice Dictation enabled)"
+                    placeholder="Enter numbered or bulleted final diagnostic impression..."
+                    value={form.impression}
+                    onChange={(val) => setForm((prev) => ({ ...prev, impression: val }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <RichTextEditor
+                    key={`${selectedOrderId}-recommendations`}
+                    compact
+                    minHeight={85}
+                    disabled={isLocked}
+                    label="Recommendations"
+                    placeholder="Optional follow-up imaging, clinical correlation, or specialist referral notes..."
+                    value={form.recommendations}
+                    onChange={(val) => setForm((prev) => ({ ...prev, recommendations: val }))}
+                  />
+                </Grid>
+                {!isLocked && (
+                  <Grid size={{ xs: 12 }}>
+                    <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+                      <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
+                      <Button
+                        variant="contained"
+                        color="success"
+                        startIcon={<CheckCircleIcon />}
+                        disabled={saving || !selectedOrderId}
+                        onClick={() => {
+                          if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                            setSnackbar({
+                              open: true,
+                              message: 'Radiological Findings and Impression are required before finalizing the report.',
+                              severity: 'warning',
+                            });
+                            return;
+                          }
+                          setConfirmFinalize(true);
+                        }}
+                      >
+                        Finalize &amp; Release Report
+                      </Button>
+                    </Stack>
+                  </Grid>
+                )}
+              </Grid>
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
+
+      <ReportTemplatesDialog
+        open={templatesDialogOpen}
+        onClose={() => setTemplatesDialogOpen(false)}
+        templates={customTemplates}
+        onRefresh={loadCustomTemplates}
+        onApplyTemplate={isLocked ? null : applyCustomTemplate}
+        initialDraft={templateSeedDraft}
+      />
 
       <ConfirmDialog
         open={confirmFinalize}

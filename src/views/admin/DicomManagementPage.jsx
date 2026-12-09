@@ -83,6 +83,8 @@ export default function DicomManagementPage() {
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [runningCleanup, setRunningCleanup] = useState(false);
   const [cleanupResult, setCleanupResult] = useState(null);
+  const [cleaningOrphans, setCleaningOrphans] = useState(false);
+  const [orphanResult, setOrphanResult] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const loadAll = useCallback(async () => {
@@ -221,6 +223,36 @@ export default function DicomManagementPage() {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Storage cleanup failed.', severity: 'error' });
     } finally {
       setRunningCleanup(false);
+    }
+  };
+
+  const handleCleanupOrphans = async (dryRun = false) => {
+    setCleaningOrphans(true);
+    try {
+      const res = await api.post('/dicom/storage/cleanup-orphans', { dryRun, minAgeMinutes: 20 });
+      setOrphanResult(res.data);
+      const count = res.data.deletedFolderCount || 0;
+      const freed = formatBytes(res.data.freedBytes || 0);
+      setSnackbar({
+        open: true,
+        message: dryRun
+          ? count > 0
+            ? `Preview: ${count} incomplete/orphan folder(s) (~${freed}) can be safely removed.`
+            : 'No incomplete or orphan folders found on storage.'
+          : count > 0
+            ? `Removed ${count} incomplete/orphan folder(s), freeing ${freed}.`
+            : 'Storage is already clean — 0 orphan folders found.',
+        severity: dryRun ? 'info' : 'success',
+      });
+      if (!dryRun && count > 0) loadAll();
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err.response?.data?.message || 'Orphan folder cleanup failed.',
+        severity: 'error',
+      });
+    } finally {
+      setCleaningOrphans(false);
     }
   };
 
@@ -688,7 +720,7 @@ export default function DicomManagementPage() {
                           Last cleanup: {formatDateTime(storageStatus.policy.last_cleanup_at)} — {storageStatus.policy.last_cleanup_summary}
                         </Typography>
                       )}
-                      <Stack direction="row" spacing={1.5} sx={{ mt: 2 }} flexWrap="wrap">
+                      <Stack direction="row" spacing={1.2} sx={{ mt: 2 }} flexWrap="wrap" useFlexGap>
                         <Button
                           variant="outlined"
                           size="small"
@@ -708,7 +740,30 @@ export default function DicomManagementPage() {
                         >
                           {runningCleanup ? 'Cleaning...' : `Run ${storageStatus.window.retentionDays}-Day Cleanup Now`}
                         </Button>
+                        {storageStatus.storageMode === 'hostinger' && (
+                          <Button
+                            variant="outlined"
+                            color="error"
+                            size="small"
+                            startIcon={<DeleteSweepIcon />}
+                            disabled={cleaningOrphans}
+                            onClick={() => handleCleanupOrphans(false)}
+                          >
+                            {cleaningOrphans ? 'Scanning...' : 'Clean Orphan Folders'}
+                          </Button>
+                        )}
                       </Stack>
+                      {orphanResult && (
+                        <Alert severity={orphanResult.deletedFolderCount > 0 ? 'success' : 'info'} sx={{ mt: 1.5 }}>
+                          <strong>Incomplete / Orphan Cleanup:</strong>{' '}
+                          {orphanResult.deletedFolderCount > 0
+                            ? `${orphanResult.dryRun ? 'Would remove' : 'Removed'} ${orphanResult.deletedFolderCount} unfinished folder(s) (${orphanResult.deletedFiles} file(s), ${formatBytes(orphanResult.freedBytes)} freed).`
+                            : 'No incomplete or orphaned folders older than 20 minutes were found.'}
+                          {orphanResult.skippedRecentFolders > 0
+                            ? ` (${orphanResult.skippedRecentFolders} recent active folder(s) protected.)`
+                            : ''}
+                        </Alert>
+                      )}
                       {cleanupResult && (
                         <Alert severity={cleanupResult.dryRun ? 'info' : 'success'} sx={{ mt: 2 }}>
                           {cleanupResult.dryRun ? (

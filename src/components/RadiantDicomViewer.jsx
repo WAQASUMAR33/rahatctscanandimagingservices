@@ -43,9 +43,16 @@ import ViewSidebarIcon from '@mui/icons-material/ViewSidebar';
 import KeyboardIcon from '@mui/icons-material/Keyboard';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
+import HdIcon from '@mui/icons-material/Hd';
 import { getAuthFileUrl } from '@/services/api';
 import { useBranding } from '@/context/BrandingContext';
 import { formatBytes, formatDateTime } from '@/utils/format';
+import {
+  computeEllipseHuStats,
+  parseDicomArrayBuffer,
+  renderHuToCanvas,
+  sampleHuAt,
+} from '@/lib/dicom/dcmParser';
 
 const CT_WINDOW_PRESETS = [
   { id: 'default', key: 'F2', label: 'Default / Auto', ww: 400, wl: 40, brightness: 100, contrast: 110 },
@@ -167,10 +174,13 @@ export default function RadiantDicomViewer({
   headerLeft = null,
   headerRight = null,
   loading = false,
+  compactMode = false,
+  containerHeight = null,
 }) {
   const { branding } = useBranding();
   const containerRef = useRef(null);
   const preloadedUrlsRef = useRef(new Set());
+  const huCacheRef = useRef(new Map()); // fileId -> parsed DICOM object (LRU up to 36 slices)
 
   const study = studyDetail?.study || null;
   const allFiles = useMemo(() => studyDetail?.files || [], [studyDetail]);
@@ -184,9 +194,43 @@ export default function RadiantDicomViewer({
     () => allFiles.filter((f) => !(f.mime_type || '').startsWith('image/')),
     [allFiles]
   );
-  const files = imageFiles.length > 0 ? imageFiles : allFiles;
+  const baseFiles = imageFiles.length > 0 ? imageFiles : allFiles;
 
-  // Map raw .dcm slices by SOP UID or base name so Radiologist can download raw DICOM of active slice
+  // Build CT Series list (from series_uid / series_number / series_description metadata)
+  const seriesList = useMemo(() => {
+    const map = new Map();
+    for (const f of baseFiles) {
+      const key = f.series_uid || (f.series_number != null ? `num_${f.series_number}` : null);
+      if (!key) continue;
+      if (!map.has(key)) {
+        const sNum = f.series_number != null ? `S${f.series_number}` : `S${map.size + 1}`;
+        const desc = (f.series_description || '').trim();
+        map.set(key, {
+          key,
+          seriesNumber: f.series_number ?? map.size + 1,
+          label: desc ? `${sNum}: ${desc}` : `${sNum}: CT Series`,
+          shortLabel: desc || `Series ${f.series_number ?? map.size + 1}`,
+          count: 0,
+        });
+      }
+      map.get(key).count += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => a.seriesNumber - b.seriesNumber);
+  }, [baseFiles]);
+
+  const [selectedSeriesKey, setSelectedSeriesKey] = useState('ALL');
+  const [huMode, setHuMode] = useState(false);
+  const [fovCalibrated, setFovCalibrated] = useState(false);
+
+  const files = useMemo(() => {
+    if (selectedSeriesKey === 'ALL' || seriesList.length <= 1) return baseFiles;
+    return baseFiles.filter((f) => {
+      const key = f.series_uid || (f.series_number != null ? `num_${f.series_number}` : null);
+      return key === selectedSeriesKey;
+    });
+  }, [baseFiles, selectedSeriesKey, seriesList.length]);
+
+  // Map raw .dcm slices by SOP UID or base name so Radiologist can download raw DICOM or inspect true 16-bit HU
   const dcmLookup = useMemo(() => {
     const bySop = new Map();
     const byBase = new Map();
@@ -197,6 +241,49 @@ export default function RadiantDicomViewer({
     }
     return { bySop, byBase };
   }, [dcmFiles]);
+
+  const resolveDcmForFile = useCallback(
+    (file) => {
+      if (!file) return null;
+      if (!(file.mime_type || '').startsWith('image/')) return file;
+      if (file.sop_instance_uid && dcmLookup.bySop.has(file.sop_instance_uid)) {
+        return dcmLookup.bySop.get(file.sop_instance_uid);
+      }
+      const base = (file.original_name || file.file_name || '').replace(/\.[^.]+$/, '').toLowerCase();
+      return dcmLookup.byBase.get(base) || null;
+    },
+    [dcmLookup]
+  );
+
+  // Cached 16-bit DICOM (.dcm) fetcher & parser
+  const loadParsedDcm = useCallback(async (dcmFile) => {
+    if (!dcmFile) return null;
+    const cacheKey = dcmFile.id || dcmFile.file_path;
+    if (huCacheRef.current.has(cacheKey)) {
+      const existing = huCacheRef.current.get(cacheKey);
+      // Refresh LRU position
+      huCacheRef.current.delete(cacheKey);
+      huCacheRef.current.set(cacheKey, existing);
+      return existing;
+    }
+
+    const url = getFileUrl(dcmFile);
+    if (!url) return null;
+    try {
+      const res = await fetch(url, { mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = await res.arrayBuffer();
+      const parsed = parseDicomArrayBuffer(buf);
+      if (huCacheRef.current.size >= 36) {
+        const oldestKey = huCacheRef.current.keys().next().value;
+        huCacheRef.current.delete(oldestKey);
+      }
+      huCacheRef.current.set(cacheKey, parsed);
+      return parsed;
+    } catch (err) {
+      return { supported: false, reason: `DICOM fetch failed (${err.message || 'network'})` };
+    }
+  }, []);
 
   const [tool, setTool] = useState('wl'); // stack | wl | zoom | pan | length | angle | ellipse | arrow | magnifier
   const [layoutId, setLayoutId] = useState('1x1');
@@ -209,7 +296,7 @@ export default function RadiantDicomViewer({
   ]);
   const [syncSlices, setSyncSlices] = useState(false);
   const [showOverlay, setShowOverlay] = useState(true);
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(!compactMode);
   const [fovMm, setFovMm] = useState(240);
   const [cinePlaying, setCinePlaying] = useState(false);
   const [cineFps, setCineFps] = useState(10);
@@ -234,7 +321,14 @@ export default function RadiantDicomViewer({
   const activeFile = files[activeSliceIndex] || null;
   const totalThumbChunks = Math.max(1, Math.ceil(files.length / THUMBS_PER_CHUNK));
 
-  // Reset viewports and annotations when study changes
+  // Reset viewports, series selection, and annotations when study changes
+  useEffect(() => {
+    setSelectedSeriesKey('ALL');
+    setFovCalibrated(false);
+    huCacheRef.current.clear();
+  }, [study?.id]);
+
+  // Reset viewports when active study or selected series changes
   useEffect(() => {
     const maxIdx = Math.max(0, files.length - 1);
     setViewports([
@@ -250,7 +344,7 @@ export default function RadiantDicomViewer({
     setThumbChunk(0);
     preloadedUrlsRef.current.clear();
 
-    // Auto-pick realistic CT FOV based on study description
+    // Auto-pick realistic CT FOV based on study description (overridden automatically when 16-Bit HU PixelSpacing is read)
     const desc = `${study?.test_title_snapshot || ''} ${study?.study_description || ''}`.toLowerCase();
     if (desc.includes('abdomen') || desc.includes('pelvis') || desc.includes('kub')) {
       setFovMm(400);
@@ -261,7 +355,7 @@ export default function RadiantDicomViewer({
     } else {
       setFovMm(240);
     }
-  }, [study?.id, files.length, study?.study_description, study?.test_title_snapshot]);
+  }, [study?.id, selectedSeriesKey, files.length, study?.study_description, study?.test_title_snapshot]);
 
   // Keep thumbnail strip page synced with active slice
   useEffect(() => {
@@ -463,15 +557,19 @@ export default function RadiantDicomViewer({
   }, [activePane, applyPreset, files.length, jumpToSlice, resetActiveViewport, stepSlice, updateViewport]);
 
   // Resolve matching raw .dcm download URL for active slice
-  const activeDcmFile = useMemo(() => {
-    if (!activeFile) return null;
-    if (!(activeFile.mime_type || '').startsWith('image/')) return activeFile;
-    if (activeFile.sop_instance_uid && dcmLookup.bySop.has(activeFile.sop_instance_uid)) {
-      return dcmLookup.bySop.get(activeFile.sop_instance_uid);
+  const activeDcmFile = useMemo(() => resolveDcmForFile(activeFile), [activeFile, resolveDcmForFile]);
+
+  // Auto-disable 16-bit HU mode if newly opened study has no .dcm files
+  useEffect(() => {
+    if (dcmFiles.length === 0 && huMode) setHuMode(false);
+  }, [dcmFiles.length, huMode]);
+
+  const handleCalibratedFov = useCallback((mm) => {
+    if (Number.isFinite(mm) && mm >= 40 && mm <= 900) {
+      setFovMm(Math.round(mm));
+      setFovCalibrated(true);
     }
-    const base = (activeFile.original_name || activeFile.file_name || '').replace(/\.[^.]+$/, '').toLowerCase();
-    return dcmLookup.byBase.get(base) || null;
-  }, [activeFile, dcmLookup]);
+  }, []);
 
   const latestArchive = archives[0] || null;
   const activePresetObj = CT_WINDOW_PRESETS.find((p) => p.id === activeVp.preset) || null;
@@ -496,8 +594,8 @@ export default function RadiantDicomViewer({
         color: '#e2e8f0',
         border: '1px solid #1e293b',
         borderRadius: 0,
-        height: isFullscreen ? '100vh' : { xs: 'auto', md: 'calc(100vh - 108px)' },
-        minHeight: { xs: 620, md: 660 },
+        height: isFullscreen ? '100vh' : containerHeight || { xs: 'auto', md: 'calc(100vh - 108px)' },
+        minHeight: compactMode ? 580 : { xs: 620, md: 660 },
         overflow: 'hidden',
         userSelect: 'none',
       }}
@@ -653,6 +751,46 @@ export default function RadiantDicomViewer({
         </ToolBtn>
 
         <Divider orientation="vertical" flexItem sx={{ borderColor: '#1e293b', mx: 0.4 }} />
+
+        {/* True 16-Bit CT Hounsfield Unit (.dcm) Toggle */}
+        <Tooltip
+          title={
+            dcmFiles.length > 0
+              ? huMode
+                ? '16-Bit CT Hounsfield Unit Mode ACTIVE — Live cursor HU, true WW/WL, auto PixelSpacing calibration (Click for fast PNG mode)'
+                : 'Enable True 16-Bit CT Hounsfield Unit (.dcm) Mode for real HU values & clinical windowing'
+              : 'No raw .dcm files attached to this study'
+          }
+          arrow
+        >
+          <span>
+            <Button
+              size="small"
+              variant={huMode ? 'contained' : 'outlined'}
+              disabled={dcmFiles.length === 0 || study?.storage_status === 'Purged'}
+              startIcon={<HdIcon sx={{ fontSize: 16 }} />}
+              onClick={() => setHuMode((v) => !v)}
+              sx={{
+                borderRadius: 0,
+                height: 30,
+                px: 1.1,
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                textTransform: 'none',
+                color: huMode ? '#04121d' : '#34d399',
+                bgcolor: huMode ? '#34d399' : 'rgba(52, 211, 153, 0.08)',
+                borderColor: huMode ? '#34d399' : 'rgba(52, 211, 153, 0.45)',
+                '&:hover': {
+                  bgcolor: huMode ? '#10b981' : 'rgba(52, 211, 153, 0.18)',
+                  borderColor: '#34d399',
+                },
+                '&.Mui-disabled': { color: '#475569', borderColor: '#1e293b' },
+              }}
+            >
+              {huMode ? '16-Bit HU ON' : '16-Bit HU'}
+            </Button>
+          </span>
+        </Tooltip>
 
         {/* CT Window Presets (F2-F9) */}
         <Button
@@ -911,6 +1049,67 @@ export default function RadiantDicomViewer({
               </Typography>
             </Box>
 
+            {/* CT Series Selector Tabs (when study contains multiple CT series: Scout / Axial / Thin / Bone) */}
+            {seriesList.length > 1 && (
+              <Box sx={{ p: 0.7, borderBottom: '1px solid #1e293b', bgcolor: '#0a101d' }}>
+                <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#64748b', mb: 0.45, letterSpacing: '0.05em' }}>
+                  CT SERIES ({seriesList.length})
+                </Typography>
+                <Stack spacing={0.4} sx={{ maxHeight: 118, overflowY: 'auto' }}>
+                  <Box
+                    onClick={() => setSelectedSeriesKey('ALL')}
+                    sx={{
+                      px: 0.75,
+                      py: 0.4,
+                      cursor: 'pointer',
+                      fontSize: '0.68rem',
+                      fontWeight: selectedSeriesKey === 'ALL' ? 700 : 500,
+                      color: selectedSeriesKey === 'ALL' ? '#f8fafc' : '#94a3b8',
+                      bgcolor: selectedSeriesKey === 'ALL' ? '#0b5574' : '#0f172a',
+                      border: selectedSeriesKey === 'ALL' ? '1px solid #38bdf8' : '1px solid #1e293b',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span>All Series</span>
+                    <span style={{ fontFamily: 'monospace' }}>{baseFiles.length}</span>
+                  </Box>
+                  {seriesList.map((s) => {
+                    const active = selectedSeriesKey === s.key;
+                    return (
+                      <Box
+                        key={s.key}
+                        onClick={() => setSelectedSeriesKey(s.key)}
+                        title={s.label}
+                        sx={{
+                          px: 0.75,
+                          py: 0.4,
+                          cursor: 'pointer',
+                          fontSize: '0.66rem',
+                          fontWeight: active ? 700 : 500,
+                          color: active ? '#f8fafc' : '#cbd5e1',
+                          bgcolor: active ? '#0b5574' : '#0f172a',
+                          border: active ? '1px solid #38bdf8' : '1px solid #1e293b',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 0.5,
+                        }}
+                      >
+                        <Typography noWrap sx={{ fontSize: '0.66rem', fontWeight: 'inherit', color: 'inherit', flex: 1 }}>
+                          {s.label}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.64rem', fontFamily: 'monospace', color: active ? '#bae6fd' : '#64748b' }}>
+                          {s.count}
+                        </Typography>
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              </Box>
+            )}
+
             {/* Chunk pagination for large CT studies (avoids loading 360 thumbnails simultaneously) */}
             {totalThumbChunks > 1 && (
               <Stack
@@ -1011,32 +1210,67 @@ export default function RadiantDicomViewer({
                 })}
             </Box>
 
-            {/* Quick W/L Sliders at bottom of sidebar */}
+            {/* Quick W/L Sliders at bottom of sidebar (switches automatically between HU WW/WL and Preview %) */}
             <Box sx={{ p: 1, borderTop: '1px solid #1e293b', bgcolor: '#0b1220' }}>
-              <Stack direction="row" justifyContent="space-between">
-                <Typography sx={{ fontSize: '0.66rem', color: '#94a3b8' }}>Level (B)</Typography>
-                <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>{Math.round(activeVp.brightness)}%</Typography>
-              </Stack>
-              <Slider
-                size="small"
-                min={20}
-                max={220}
-                value={activeVp.brightness}
-                onChange={(_, v) => updateViewport(activePane, { brightness: v, preset: 'custom' })}
-                sx={{ py: 0.4, color: '#38bdf8' }}
-              />
-              <Stack direction="row" justifyContent="space-between">
-                <Typography sx={{ fontSize: '0.66rem', color: '#94a3b8' }}>Width (C)</Typography>
-                <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>{Math.round(activeVp.contrast)}%</Typography>
-              </Stack>
-              <Slider
-                size="small"
-                min={20}
-                max={280}
-                value={activeVp.contrast}
-                onChange={(_, v) => updateViewport(activePane, { contrast: v, preset: 'custom' })}
-                sx={{ py: 0.4, color: '#38bdf8' }}
-              />
+              {huMode ? (
+                <>
+                  <Stack direction="row" justifyContent="space-between">
+                    <Typography sx={{ fontSize: '0.66rem', color: '#34d399', fontWeight: 700 }}>Level (WL)</Typography>
+                    <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>
+                      {Math.round(activeVp.wl)} HU
+                    </Typography>
+                  </Stack>
+                  <Slider
+                    size="small"
+                    min={-1000}
+                    max={1500}
+                    value={activeVp.wl}
+                    onChange={(_, v) => updateViewport(activePane, { wl: Number(v), preset: 'custom' })}
+                    sx={{ py: 0.4, color: '#34d399' }}
+                  />
+                  <Stack direction="row" justifyContent="space-between">
+                    <Typography sx={{ fontSize: '0.66rem', color: '#34d399', fontWeight: 700 }}>Width (WW)</Typography>
+                    <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>
+                      {Math.round(activeVp.ww)} HU
+                    </Typography>
+                  </Stack>
+                  <Slider
+                    size="small"
+                    min={10}
+                    max={4000}
+                    value={activeVp.ww}
+                    onChange={(_, v) => updateViewport(activePane, { ww: Number(v), preset: 'custom' })}
+                    sx={{ py: 0.4, color: '#34d399' }}
+                  />
+                </>
+              ) : (
+                <>
+                  <Stack direction="row" justifyContent="space-between">
+                    <Typography sx={{ fontSize: '0.66rem', color: '#94a3b8' }}>Level (B)</Typography>
+                    <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>{Math.round(activeVp.brightness)}%</Typography>
+                  </Stack>
+                  <Slider
+                    size="small"
+                    min={20}
+                    max={220}
+                    value={activeVp.brightness}
+                    onChange={(_, v) => updateViewport(activePane, { brightness: v, preset: 'custom' })}
+                    sx={{ py: 0.4, color: '#38bdf8' }}
+                  />
+                  <Stack direction="row" justifyContent="space-between">
+                    <Typography sx={{ fontSize: '0.66rem', color: '#94a3b8' }}>Width (C)</Typography>
+                    <Typography sx={{ fontSize: '0.66rem', fontFamily: 'monospace', color: '#cbd5e1' }}>{Math.round(activeVp.contrast)}%</Typography>
+                  </Stack>
+                  <Slider
+                    size="small"
+                    min={20}
+                    max={280}
+                    value={activeVp.contrast}
+                    onChange={(_, v) => updateViewport(activePane, { contrast: v, preset: 'custom' })}
+                    sx={{ py: 0.4, color: '#38bdf8' }}
+                  />
+                </>
+              )}
             </Box>
           </Box>
         )}
@@ -1127,6 +1361,11 @@ export default function RadiantDicomViewer({
                   tool={tool}
                   showOverlay={showOverlay}
                   fovMm={fovMm}
+                  fovCalibrated={fovCalibrated}
+                  huMode={huMode}
+                  resolveDcmForFile={resolveDcmForFile}
+                  loadParsedDcm={loadParsedDcm}
+                  onCalibratedFov={handleCalibratedFov}
                   cinePlaying={cinePlaying && (syncSlices || paneIdx === activePane)}
                   syncSlices={syncSlices && layout.count > 1}
                   annotations={annotationsBySlice[Math.min(viewports[paneIdx].sliceIndex, files.length - 1)] || []}
@@ -1224,6 +1463,11 @@ function DicomViewportPane({
   tool,
   showOverlay,
   fovMm,
+  fovCalibrated,
+  huMode,
+  resolveDcmForFile,
+  loadParsedDcm,
+  onCalibratedFov,
   cinePlaying,
   syncSlices,
   annotations,
@@ -1239,23 +1483,78 @@ function DicomViewportPane({
 }) {
   const paneRef = useRef(null);
   const imgRef = useRef(null);
+  const canvasRef = useRef(null);
   const dragRef = useRef(null);
   const [imgSize, setImgSize] = useState({ w: 512, h: 512 });
+  const [parsedDcm, setParsedDcm] = useState(null);
+  const [huLoading, setHuLoading] = useState(false);
+  const [huFallbackMsg, setHuFallbackMsg] = useState('');
+  const [cursorHu, setCursorHu] = useState(null);
 
   const sliceIndex = Math.min(vp.sliceIndex, Math.max(0, files.length - 1));
   const currentFile = files[sliceIndex] || null;
   const isImage = currentFile && (currentFile.mime_type || '').startsWith('image/');
   const fileUrl = getFileUrl(currentFile);
+  const matchingDcm = useMemo(
+    () => (currentFile ? resolveDcmForFile(currentFile) : null),
+    [currentFile, resolveDcmForFile]
+  );
 
-  // Convert client pointer position to normalized [0..1] coordinates inside the base image box
+  const usingHuCanvas = Boolean(huMode && parsedDcm?.supported);
+
+  // Load & parse 16-bit .dcm file whenever huMode is enabled and slice changes
+  useEffect(() => {
+    if (!huMode || !matchingDcm || study?.storage_status === 'Purged') {
+      setParsedDcm(null);
+      setHuLoading(false);
+      setHuFallbackMsg('');
+      setCursorHu(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setHuLoading(true);
+    setHuFallbackMsg('');
+
+    loadParsedDcm(matchingDcm).then((res) => {
+      if (cancelled) return;
+      setHuLoading(false);
+      if (res?.supported) {
+        setParsedDcm(res);
+        setImgSize({ w: res.cols, h: res.rows });
+        if (res.pixelSpacing?.[1] && res.cols) {
+          onCalibratedFov(res.pixelSpacing[1] * res.cols);
+        }
+      } else {
+        setParsedDcm(null);
+        setHuFallbackMsg(res?.reason || 'Compressed DICOM — showing preview');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [huMode, matchingDcm, study?.storage_status, loadParsedDcm, onCalibratedFov]);
+
+  // Re-render 16-bit HU pixels onto canvas whenever parsed slice or WW/WL/Invert changes
+  useEffect(() => {
+    if (!usingHuCanvas || !canvasRef.current) return;
+    renderHuToCanvas(canvasRef.current, parsedDcm, {
+      ww: vp.ww,
+      wl: vp.wl,
+      invert: vp.invert,
+    });
+  }, [usingHuCanvas, parsedDcm, vp.ww, vp.wl, vp.invert]);
+
+  // Convert client pointer position to normalized [0..1] coordinates inside the base image/canvas box
   const clientToNormalized = useCallback(
     (clientX, clientY) => {
       const paneEl = paneRef.current;
-      const imgEl = imgRef.current;
-      if (!paneEl || !imgEl) return { x: 0.5, y: 0.5 };
+      const mediaEl = usingHuCanvas ? canvasRef.current : imgRef.current;
+      if (!paneEl || !mediaEl) return { x: 0.5, y: 0.5 };
       const paneRect = paneEl.getBoundingClientRect();
-      const baseW = imgEl.offsetWidth || imgSize.w || 1;
-      const baseH = imgEl.offsetHeight || imgSize.h || 1;
+      const baseW = mediaEl.offsetWidth || imgSize.w || 1;
+      const baseH = mediaEl.offsetHeight || imgSize.h || 1;
 
       // Offset relative to viewport center, removing pan and zoom
       let dx = clientX - paneRect.left - paneRect.width / 2 - vp.panX;
@@ -1277,7 +1576,7 @@ function DicomViewportPane({
         y: Math.max(0, Math.min(1, (fy + baseH / 2) / baseH)),
       };
     },
-    [imgSize.h, imgSize.w, vp.flipH, vp.flipV, vp.panX, vp.panY, vp.rotation, vp.zoom]
+    [imgSize.h, imgSize.w, usingHuCanvas, vp.flipH, vp.flipV, vp.panX, vp.panY, vp.rotation, vp.zoom]
   );
 
   // Non-passive wheel listener so scrolling over the viewport scrubs slices cleanly without scrolling the page
@@ -1296,7 +1595,7 @@ function DicomViewportPane({
 
   const handleMouseDown = (e) => {
     onActivate();
-    if (!isImage) return;
+    if (!isImage && !usingHuCanvas) return;
 
     // Right-click drag anywhere = RadiAnt instant Window/Level
     if (e.button === 2) {
@@ -1307,6 +1606,8 @@ function DicomViewportPane({
         startY: e.clientY,
         startBrightness: vp.brightness,
         startContrast: vp.contrast,
+        startWW: vp.ww,
+        startWL: vp.wl,
       };
       return;
     }
@@ -1373,6 +1674,8 @@ function DicomViewportPane({
       accumY: 0,
       startBrightness: vp.brightness,
       startContrast: vp.contrast,
+      startWW: vp.ww,
+      startWL: vp.wl,
       startZoom: vp.zoom,
       startPanX: vp.panX,
       startPanY: vp.panY,
@@ -1380,6 +1683,12 @@ function DicomViewportPane({
   };
 
   const handleMouseMove = (e) => {
+    // Live Hounsfield Unit sampling under mouse cursor in 16-bit HU mode
+    if (usingHuCanvas && parsedDcm) {
+      const pt = clientToNormalized(e.clientX, e.clientY);
+      setCursorHu(sampleHuAt(parsedDcm, pt.x, pt.y));
+    }
+
     // Live preview for 3-click angle tool
     if (tool === 'angle' && draftAnnotation?.type === 'angle' && draftAnnotation.paneIdx === paneIdx) {
       const pt = clientToNormalized(e.clientX, e.clientY);
@@ -1396,9 +1705,15 @@ function DicomViewportPane({
     const dy = e.clientY - drag.startY;
 
     if (drag.mode === 'wl') {
-      const nextContrast = Math.max(20, Math.min(280, drag.startContrast + dx * 0.65));
-      const nextBrightness = Math.max(20, Math.min(220, drag.startBrightness - dy * 0.55));
-      onUpdateVp({ brightness: nextBrightness, contrast: nextContrast, preset: 'custom' });
+      if (usingHuCanvas) {
+        const nextWW = Math.max(10, Math.min(4000, Math.round((drag.startWW ?? 400) + dx * 3.5)));
+        const nextWL = Math.max(-1024, Math.min(2000, Math.round((drag.startWL ?? 40) - dy * 2.5)));
+        onUpdateVp({ ww: nextWW, wl: nextWL, preset: 'custom' });
+      } else {
+        const nextContrast = Math.max(20, Math.min(280, drag.startContrast + dx * 0.65));
+        const nextBrightness = Math.max(20, Math.min(220, drag.startBrightness - dy * 0.55));
+        onUpdateVp({ brightness: nextBrightness, contrast: nextContrast, preset: 'custom' });
+      }
     } else if (drag.mode === 'zoom') {
       const nextZoom = Math.max(0.25, Math.min(6, drag.startZoom * (1 - dy * 0.005)));
       onUpdateVp({ zoom: nextZoom });
@@ -1486,6 +1801,7 @@ function DicomViewportPane({
       onMouseLeave={() => {
         if (dragRef.current?.mode === 'magnifier') onSetMagnifier(null);
         dragRef.current = null;
+        setCursorHu(null);
       }}
       onContextMenu={(e) => e.preventDefault()}
       sx={{
@@ -1500,9 +1816,9 @@ function DicomViewportPane({
         minHeight: 280,
       }}
     >
-      {/* Image + Pixel-Locked SVG Measurements Wrapper */}
+      {/* Image / 16-Bit HU Canvas + Pixel-Locked SVG Measurements Wrapper */}
       {currentFile ? (
-        isImage ? (
+        isImage || usingHuCanvas ? (
           <Box
             sx={{
               position: 'relative',
@@ -1514,27 +1830,44 @@ function DicomViewportPane({
               transition: dragRef.current ? 'none' : 'transform 60ms linear',
             }}
           >
-            <Box
-              ref={imgRef}
-              component="img"
-              src={fileUrl}
-              alt={currentFile.original_name}
-              draggable={false}
-              onLoad={(e) => {
-                setImgSize({
-                  w: e.currentTarget.naturalWidth || 512,
-                  h: e.currentTarget.naturalHeight || 512,
-                });
-              }}
-              sx={{
-                display: 'block',
-                maxWidth: '100%',
-                maxHeight: 'calc(100vh - 230px)',
-                objectFit: 'contain',
-                filter: cssFilter,
-                pointerEvents: 'none',
-              }}
-            />
+            {usingHuCanvas ? (
+              <Box
+                ref={canvasRef}
+                component="canvas"
+                sx={{
+                  display: 'block',
+                  maxWidth: '100%',
+                  maxHeight: 'calc(100vh - 230px)',
+                  width: 'auto',
+                  height: 'auto',
+                  objectFit: 'contain',
+                  pointerEvents: 'none',
+                  imageRendering: 'auto',
+                }}
+              />
+            ) : (
+              <Box
+                ref={imgRef}
+                component="img"
+                src={fileUrl}
+                alt={currentFile.original_name}
+                draggable={false}
+                onLoad={(e) => {
+                  setImgSize({
+                    w: e.currentTarget.naturalWidth || 512,
+                    h: e.currentTarget.naturalHeight || 512,
+                  });
+                }}
+                sx={{
+                  display: 'block',
+                  maxWidth: '100%',
+                  maxHeight: 'calc(100vh - 230px)',
+                  objectFit: 'contain',
+                  filter: cssFilter,
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
 
             {/* Measurement & Annotation SVG Layer */}
             {visibleAnnotations.length > 0 && (
@@ -1591,6 +1924,7 @@ function DicomViewportPane({
                     const rxMm = (Math.abs(p2.x - p1.x) * fovMm) / 2;
                     const ryMm = (Math.abs(p2.y - p1.y) * fovMm) / 2;
                     const areaMm2 = Math.PI * rxMm * ryMm;
+                    const huStats = usingHuCanvas && parsedDcm ? computeEllipseHuStats(parsedDcm, p1, p2) : null;
                     return (
                       <g key={key}>
                         <ellipse
@@ -1615,6 +1949,7 @@ function DicomViewportPane({
                           style={{ paintOrder: 'stroke', stroke: '#000', strokeWidth: 4 }}
                         >
                           Area: {formatArea(areaMm2)} ({(rxMm * 2).toFixed(0)}×{(ryMm * 2).toFixed(0)} mm)
+                          {huStats ? ` · Mean ${huStats.mean >= 0 ? '+' : ''}${huStats.mean} HU (SD ${huStats.sd})` : ''}
                         </text>
                       </g>
                     );
@@ -1784,7 +2119,7 @@ function DicomViewportPane({
             </Box>
           </Box>
 
-          {/* Bottom-Left: Slice, Window/Level, Zoom, Transform */}
+          {/* Bottom-Left: Slice, Window/Level, Zoom, Live HU, Transform */}
           <Box
             sx={{
               position: 'absolute',
@@ -1800,15 +2135,35 @@ function DicomViewportPane({
           >
             <Box sx={{ fontWeight: 700, color: '#38bdf8' }}>
               Im: {sliceIndex + 1} / {files.length}
+              {currentFile?.series_description ? ` · ${currentFile.series_description}` : ''}
               {cinePlaying ? ' [CINE]' : ''}
               {syncSlices ? ' [SYNC]' : ''}
             </Box>
-            <Box>
-              W/L: {Math.round(vp.contrast)}% / {Math.round(vp.brightness)}%
-              {vp.invert ? ' [INV]' : ''}
-            </Box>
+            {usingHuCanvas ? (
+              <>
+                <Box sx={{ color: '#34d399', fontWeight: 700 }}>
+                  16-Bit HU · WW: {Math.round(vp.ww)} / WL: {Math.round(vp.wl)}
+                  {vp.invert ? ' [INV]' : ''}
+                </Box>
+                {cursorHu && (
+                  <Box sx={{ color: '#facc15', fontWeight: 700 }}>
+                    Cursor: {cursorHu.hu >= 0 ? `+${cursorHu.hu}` : cursorHu.hu} HU (x:{cursorHu.x}, y:{cursorHu.y})
+                  </Box>
+                )}
+              </>
+            ) : (
+              <Box>
+                W/L: {Math.round(vp.contrast)}% / {Math.round(vp.brightness)}%
+                {vp.invert ? ' [INV]' : ''}
+                {huLoading ? ' · Loading 16-bit .dcm...' : ''}
+                {!huLoading && huMode && huFallbackMsg ? ` · ${huFallbackMsg}` : ''}
+              </Box>
+            )}
             <Box sx={{ color: '#cbd5e1' }}>
               Zoom: {Math.round(vp.zoom * 100)}%
+              {parsedDcm?.sliceThickness ? ` · ST: ${parsedDcm.sliceThickness}mm` : ''}
+              {parsedDcm?.sliceLocation !== null && parsedDcm?.sliceLocation !== undefined ? ` · Loc: ${parsedDcm.sliceLocation.toFixed(1)}` : ''}
+              {parsedDcm?.kvp ? ` · ${parsedDcm.kvp}kVp` : ''}
               {vp.rotation ? ` · Rot: ${vp.rotation}°` : ''}
               {vp.flipH ? ' · FlipH' : ''}
               {vp.flipV ? ' · FlipV' : ''}
@@ -1830,7 +2185,9 @@ function DicomViewportPane({
               textShadow: '0 1px 3px #000',
             }}
           >
-            <Box sx={{ color: '#cbd5e1' }}>FOV: {fovMm} mm</Box>
+            <Box sx={{ color: fovCalibrated ? '#34d399' : '#cbd5e1' }}>
+              FOV: {fovMm} mm{fovCalibrated ? ' [Calibrated]' : ''}
+            </Box>
             <Box>Tool: {tool.toUpperCase()} · R-Drag: W/L</Box>
           </Box>
 

@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth/serverAuth';
 import { generateReportId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensurePatientGuardianSchema } from '@/lib/database/ensurePatientGuardianSchema';
+import { ensureReportTemplatesSchema } from '@/lib/database/ensureReportTemplatesSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 import { isRichHtml, sanitizeRichHtml, stripHtmlToText } from '@/lib/utils/richText';
 
@@ -20,6 +21,27 @@ export const dynamic = 'force-dynamic';
 export async function GET(request, context) {
   const { slug = [] } = await context.params;
   const { searchParams } = new URL(request.url);
+
+  // GET /api/reports/templates — Admin & Radiologist custom CT report templates
+  if (slug.length === 1 && slug[0] === 'templates') {
+    const auth = await requireAuth(request, ['Admin', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureReportTemplatesSchema();
+      const [templates] = await pool.query(
+        `SELECT rt.*, u.full_name AS created_by_name
+         FROM report_templates rt
+         LEFT JOIN users u ON u.id = rt.created_by
+         WHERE rt.is_shared = 1 OR rt.created_by = ?
+         ORDER BY rt.category ASC, rt.title ASC`,
+        [auth.user.id]
+      );
+      return NextResponse.json({ templates });
+    } catch (err) {
+      console.error('[Reports] List templates error:', err);
+      return NextResponse.json({ message: 'Failed to load custom report templates.' }, { status: 500 });
+    }
+  }
 
   // GET /api/reports/by-order/:orderId
   if (slug.length === 2 && slug[0] === 'by-order') {
@@ -117,6 +139,59 @@ export async function GET(request, context) {
 
 export async function POST(request, context) {
   const { slug = [] } = await context.params;
+
+  // POST /api/reports/templates — Create custom saved CT report template
+  if (slug.length === 1 && slug[0] === 'templates') {
+    const auth = await requireAuth(request, ['Admin', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureReportTemplatesSchema();
+      const body = await request.json().catch(() => ({}));
+      const title = String(body.title || '').trim().slice(0, 160);
+      const category = String(body.category || 'General CT').trim().slice(0, 80) || 'General CT';
+      const technique = cleanReportField(body.technique || '');
+      const findingsHtml = cleanReportField(body.findings_html || body.findings || '');
+      const impressionHtml = cleanReportField(body.impression_html || body.impression || '');
+      const recommendationsHtml = cleanReportField(body.recommendations_html || body.recommendations || '');
+      const isShared = body.is_shared === false ? 0 : 1;
+
+      if (!title || !stripHtmlToText(findingsHtml)) {
+        return NextResponse.json(
+          { message: 'Template title and findings content are required.' },
+          { status: 400 }
+        );
+      }
+
+      const [res] = await pool.query(
+        `INSERT INTO report_templates
+          (title, category, technique, findings_html, impression_html, recommendations_html, is_shared, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [title, category, technique || null, findingsHtml, impressionHtml || null, recommendationsHtml || null, isShared, auth.user.id]
+      );
+
+      const [[created]] = await pool.query(
+        `SELECT rt.*, u.full_name AS created_by_name
+         FROM report_templates rt LEFT JOIN users u ON u.id = rt.created_by
+         WHERE rt.id = ?`,
+        [res.insertId]
+      );
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'REPORT_TEMPLATE_CREATED',
+        module: 'Radiology Reporting',
+        entityType: 'ReportTemplate',
+        entityId: String(res.insertId),
+        newValues: { title, category, is_shared: Boolean(isShared) },
+      });
+
+      return NextResponse.json({ message: `Template "${title}" saved.`, template: created }, { status: 201 });
+    } catch (err) {
+      console.error('[Reports] Create template error:', err);
+      return NextResponse.json({ message: 'Failed to save report template.' }, { status: 500 });
+    }
+  }
 
   // POST /api/reports/save — RADIOLOGIST ONLY
   if (slug.length === 1 && slug[0] === 'save') {
@@ -273,6 +348,95 @@ export async function POST(request, context) {
     } catch (err) {
       console.error('[Reports] Print error:', err);
       return NextResponse.json({ message: 'Failed to record report print.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function PATCH(request, context) {
+  const { slug = [] } = await context.params;
+
+  // PATCH /api/reports/templates/:id
+  if (slug.length === 2 && slug[0] === 'templates') {
+    const auth = await requireAuth(request, ['Admin', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureReportTemplatesSchema();
+      const id = Number(slug[1]);
+      const [[existing]] = await pool.query('SELECT * FROM report_templates WHERE id = ?', [id]);
+      if (!existing) return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
+      if (auth.user.role !== 'Admin' && existing.created_by !== auth.user.id) {
+        return NextResponse.json({ message: 'You can only edit templates you created.' }, { status: 403 });
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const title = String(body.title ?? existing.title).trim().slice(0, 160);
+      const category = String(body.category ?? existing.category).trim().slice(0, 80) || 'General CT';
+      const technique = body.technique !== undefined ? cleanReportField(body.technique) : existing.technique;
+      const findingsHtml =
+        body.findings_html !== undefined || body.findings !== undefined
+          ? cleanReportField(body.findings_html ?? body.findings)
+          : existing.findings_html;
+      const impressionHtml =
+        body.impression_html !== undefined || body.impression !== undefined
+          ? cleanReportField(body.impression_html ?? body.impression)
+          : existing.impression_html;
+      const recommendationsHtml =
+        body.recommendations_html !== undefined || body.recommendations !== undefined
+          ? cleanReportField(body.recommendations_html ?? body.recommendations)
+          : existing.recommendations_html;
+      const isShared = body.is_shared !== undefined ? (body.is_shared ? 1 : 0) : existing.is_shared;
+
+      if (!title || !stripHtmlToText(findingsHtml)) {
+        return NextResponse.json({ message: 'Template title and findings content are required.' }, { status: 400 });
+      }
+
+      await pool.query(
+        `UPDATE report_templates
+         SET title = ?, category = ?, technique = ?, findings_html = ?, impression_html = ?, recommendations_html = ?, is_shared = ?
+         WHERE id = ?`,
+        [title, category, technique || null, findingsHtml, impressionHtml || null, recommendationsHtml || null, isShared, id]
+      );
+
+      const [[updated]] = await pool.query(
+        `SELECT rt.*, u.full_name AS created_by_name
+         FROM report_templates rt LEFT JOIN users u ON u.id = rt.created_by
+         WHERE rt.id = ?`,
+        [id]
+      );
+
+      return NextResponse.json({ message: `Template "${title}" updated.`, template: updated });
+    } catch (err) {
+      console.error('[Reports] Update template error:', err);
+      return NextResponse.json({ message: 'Failed to update report template.' }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}
+
+export async function DELETE(request, context) {
+  const { slug = [] } = await context.params;
+
+  // DELETE /api/reports/templates/:id
+  if (slug.length === 2 && slug[0] === 'templates') {
+    const auth = await requireAuth(request, ['Admin', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureReportTemplatesSchema();
+      const id = Number(slug[1]);
+      const [[existing]] = await pool.query('SELECT * FROM report_templates WHERE id = ?', [id]);
+      if (!existing) return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
+      if (auth.user.role !== 'Admin' && existing.created_by !== auth.user.id) {
+        return NextResponse.json({ message: 'You can only delete templates you created.' }, { status: 403 });
+      }
+
+      await pool.query('DELETE FROM report_templates WHERE id = ?', [id]);
+      return NextResponse.json({ message: `Template "${existing.title}" deleted.` });
+    } catch (err) {
+      console.error('[Reports] Delete template error:', err);
+      return NextResponse.json({ message: 'Failed to delete report template.' }, { status: 500 });
     }
   }
 

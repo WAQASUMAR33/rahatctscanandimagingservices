@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   Button,
+  Chip,
   Divider,
   IconButton,
+  ListSubheader,
   Menu,
   MenuItem,
   Stack,
@@ -33,7 +35,41 @@ import PostAddIcon from '@mui/icons-material/PostAdd';
 import TitleIcon from '@mui/icons-material/Title';
 import SubscriptIcon from '@mui/icons-material/Subscript';
 import SuperscriptIcon from '@mui/icons-material/Superscript';
+import MicIcon from '@mui/icons-material/Mic';
+import MicOffIcon from '@mui/icons-material/MicOff';
+import TuneIcon from '@mui/icons-material/Tune';
 import { sanitizeRichHtml, stripHtmlToText, toEditorHtml } from '@/lib/utils/richText';
+
+/**
+ * Translates spoken clinical dictation phrases into clean punctuation/line breaks.
+ */
+function formatClinicalSpeech(rawText = '') {
+  let out = String(rawText || '').trim();
+  if (!out) return { text: '', htmlBreak: '' };
+
+  if (/^(new paragraph|next paragraph)$/i.test(out)) {
+    return { text: '', htmlBreak: '<p><br /></p>' };
+  }
+  if (/^(new line|next line)$/i.test(out)) {
+    return { text: '', htmlBreak: '<br />' };
+  }
+
+  out = out
+    .replace(/\b(new paragraph|next paragraph)\b/gi, '\n\n')
+    .replace(/\b(new line|next line)\b/gi, '\n')
+    .replace(/\s*\b(full stop|period)\b/gi, '.')
+    .replace(/\s*\bcomma\b/gi, ',')
+    .replace(/\s*\bcolon\b/gi, ':')
+    .replace(/\s*\bsemicolon\b/gi, ';')
+    .replace(/\s*\bquestion mark\b/gi, '?')
+    .replace(/\bopen bracket\b\s*/gi, '(')
+    .replace(/\s*\bclose bracket\b/gi, ')')
+    .replace(/\s+([.,:;?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
+  return { text: out, htmlBreak: '' };
+}
 
 const TEXT_COLORS = [
   { label: 'Default Black', color: '#0f172a' },
@@ -93,15 +129,52 @@ export default function RichTextEditor({
   minHeight = 140,
   compact = false,
   templates = [],
+  customTemplates = [],
+  onApplyFullTemplate = null,
+  onManageTemplates = null,
+  enableVoice = true,
   helperText = '',
 }) {
   const editorRef = useRef(null);
   const lastEmittedRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const keepListeningRef = useRef(false);
   const [focused, setFocused] = useState(false);
   const [activeFormats, setActiveFormats] = useState({});
   const [colorAnchor, setColorAnchor] = useState(null);
   const [headingAnchor, setHeadingAnchor] = useState(null);
   const [templateAnchor, setTemplateAnchor] = useState(null);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceError, setVoiceError] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setVoiceSupported(Boolean(window.SpeechRecognition || window.webkitSpeechRecognition));
+    }
+    return () => {
+      keepListeningRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (disabled && isListening) {
+      keepListeningRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      setIsListening(false);
+      setInterimTranscript('');
+    }
+  }, [disabled, isListening]);
 
   // Sync external value changes (switching patient order, loading saved report) without jumping caret while typing
   useEffect(() => {
@@ -192,18 +265,145 @@ export default function RichTextEditor({
     }
   };
 
+  const insertDictatedChunk = useCallback(
+    (rawTranscript) => {
+      const el = editorRef.current;
+      if (!el) return;
+      const { text, htmlBreak } = formatClinicalSpeech(rawTranscript);
+      if (!text && !htmlBreak) return;
+
+      el.focus();
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) {
+        // Place caret at end if editor wasn't focused
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+
+      if (htmlBreak) {
+        document.execCommand('insertHTML', false, htmlBreak);
+      } else {
+        const escaped = text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n\n/g, '</p><p>')
+          .replace(/\n/g, '<br />');
+        const needsLeadSpace = stripHtmlToText(el.innerHTML).length > 0 && !/^[.,:;?)]/.test(text);
+        document.execCommand('insertHTML', false, `${needsLeadSpace ? ' ' : ''}${escaped}`);
+      }
+      emitChange();
+      refreshActiveFormats();
+    },
+    [emitChange, refreshActiveFormats]
+  );
+
+  const toggleVoiceDictation = useCallback(() => {
+    if (disabled) return;
+    setVoiceError('');
+
+    if (isListening) {
+      keepListeningRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      setIsListening(false);
+      setInterimTranscript('');
+      return;
+    }
+
+    const SpeechRec =
+      typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+    if (!SpeechRec) {
+      setVoiceError('Voice dictation requires Google Chrome or Microsoft Edge.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = 'en-US';
+      rec.maxAlternatives = 1;
+
+      rec.onstart = () => {
+        setIsListening(true);
+        setVoiceError('');
+      };
+
+      rec.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          const text = result[0]?.transcript || '';
+          if (result.isFinal) {
+            insertDictatedChunk(text);
+          } else {
+            interim += text;
+          }
+        }
+        setInterimTranscript(interim.trim());
+      };
+
+      rec.onerror = (event) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setVoiceError('Microphone access denied. Allow microphone permission in browser settings.');
+          keepListeningRef.current = false;
+          setIsListening(false);
+        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          setVoiceError(`Dictation error: ${event.error}`);
+        }
+      };
+
+      rec.onend = () => {
+        setInterimTranscript('');
+        if (keepListeningRef.current) {
+          try {
+            rec.start();
+          } catch {
+            keepListeningRef.current = false;
+            setIsListening(false);
+          }
+        } else {
+          setIsListening(false);
+        }
+      };
+
+      recognitionRef.current = rec;
+      keepListeningRef.current = true;
+      editorRef.current?.focus();
+      rec.start();
+    } catch (err) {
+      setVoiceError(err.message || 'Unable to start microphone dictation.');
+      setIsListening(false);
+    }
+  }, [disabled, insertDictatedChunk, isListening]);
+
   const handleInsertTemplate = (tpl) => {
     setTemplateAnchor(null);
-    if (disabled || !tpl?.html) return;
+    if (disabled) return;
+    if (tpl?.isCustom && onApplyFullTemplate) {
+      onApplyFullTemplate(tpl);
+      return;
+    }
+    const html = tpl?.html || tpl?.findings_html || '';
+    if (!html) return;
     const el = editorRef.current;
     if (!el) return;
     const existingPlain = stripHtmlToText(el.innerHTML);
-    const nextHtml = existingPlain ? `${el.innerHTML}<p><br /></p>${tpl.html}` : tpl.html;
+    const nextHtml = existingPlain ? `${el.innerHTML}<p><br /></p>${html}` : html;
     el.innerHTML = nextHtml;
     el.focus();
     emitChange();
     refreshActiveFormats();
   };
+
+  const hasTemplatesMenu = templates.length > 0 || customTemplates.length > 0 || Boolean(onManageTemplates);
 
   const plainStats = useMemo(() => {
     const text = stripHtmlToText(value);
@@ -415,8 +615,61 @@ export default function RichTextEditor({
               <FormatClearIcon sx={{ fontSize: 17 }} />
             </ToolbarButton>
 
-            {/* Optional 1-Click Clinical Templates */}
-            {templates.length > 0 && (
+            {/* Voice-to-Text Clinical Dictation */}
+            {enableVoice && (
+              <>
+                <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
+                <Tooltip
+                  title={
+                    !voiceSupported
+                      ? 'Voice dictation is supported in Chrome / Edge'
+                      : isListening
+                        ? 'Stop Voice Dictation (Listening...)'
+                        : 'Start Voice-to-Text Clinical Dictation (supports "period", "comma", "new line", "new paragraph")'
+                  }
+                  arrow
+                >
+                  <span>
+                    <Button
+                      size="small"
+                      variant={isListening ? 'contained' : 'outlined'}
+                      color={isListening ? 'error' : 'primary'}
+                      startIcon={isListening ? <MicOffIcon sx={{ fontSize: 16 }} /> : <MicIcon sx={{ fontSize: 16 }} />}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={toggleVoiceDictation}
+                      sx={{
+                        borderRadius: 0,
+                        py: 0.25,
+                        px: 1,
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        textTransform: 'none',
+                        minWidth: 'auto',
+                        ...(isListening
+                          ? {
+                              animation: 'pulseDictate 1.4s infinite',
+                              '@keyframes pulseDictate': {
+                                '0%': { boxShadow: '0 0 0 0 rgba(220,38,38,0.45)' },
+                                '70%': { boxShadow: '0 0 0 6px rgba(220,38,38,0)' },
+                                '100%': { boxShadow: '0 0 0 0 rgba(220,38,38,0)' },
+                              },
+                            }
+                          : {
+                              borderColor: '#cbd5e1',
+                              color: '#0f172a',
+                              '&:hover': { borderColor: '#0b5574', color: '#0b5574', bgcolor: 'rgba(11,85,116,0.06)' },
+                            }),
+                      }}
+                    >
+                      {isListening ? 'Stop Mic' : compact ? 'Dictate' : 'Voice Dictate'}
+                    </Button>
+                  </span>
+                </Tooltip>
+              </>
+            )}
+
+            {/* Optional 1-Click Clinical Templates (Custom Saved + Standard Built-in) */}
+            {hasTemplatesMenu && (
               <>
                 <Box sx={{ flexGrow: 1 }} />
                 <Button
@@ -443,20 +696,93 @@ export default function RichTextEditor({
                   anchorEl={templateAnchor}
                   open={Boolean(templateAnchor)}
                   onClose={() => setTemplateAnchor(null)}
-                  PaperProps={{ sx: { borderRadius: 0, minWidth: 220 } }}
+                  PaperProps={{ sx: { borderRadius: 0, minWidth: 270, maxHeight: 380 } }}
                 >
+                  {customTemplates.length > 0 && (
+                    <ListSubheader sx={{ fontSize: '0.7rem', fontWeight: 800, lineHeight: '28px', bgcolor: '#f1f5f9', color: '#0b5574' }}>
+                      SAVED CUSTOM TEMPLATES ({customTemplates.length})
+                    </ListSubheader>
+                  )}
+                  {customTemplates.map((ct) => (
+                    <MenuItem
+                      key={`custom-${ct.id}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleInsertTemplate({ ...ct, isCustom: true, html: ct.findings_html })}
+                      sx={{ fontSize: '0.83rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', gap: 1.5 }}
+                    >
+                      <span>{ct.title}</span>
+                      <Chip
+                        size="small"
+                        label={ct.category || 'Custom'}
+                        sx={{ height: 18, fontSize: '0.65rem', borderRadius: 0, bgcolor: '#e0f2fe', color: '#075985' }}
+                      />
+                    </MenuItem>
+                  ))}
+                  {customTemplates.length > 0 && templates.length > 0 && <Divider />}
+                  {templates.length > 0 && (
+                    <ListSubheader sx={{ fontSize: '0.7rem', fontWeight: 800, lineHeight: '28px', bgcolor: '#f8fafc', color: '#475569' }}>
+                      STANDARD CT TEMPLATES
+                    </ListSubheader>
+                  )}
                   {templates.map((tpl) => (
                     <MenuItem
                       key={tpl.id}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleInsertTemplate(tpl)}
-                      sx={{ fontSize: '0.84rem', fontWeight: 500 }}
+                      sx={{ fontSize: '0.83rem', fontWeight: 500 }}
                     >
                       {tpl.label}
                     </MenuItem>
                   ))}
+                  {onManageTemplates && (
+                    <>
+                      <Divider />
+                      <MenuItem
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setTemplateAnchor(null);
+                          onManageTemplates();
+                        }}
+                        sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#0b5574', gap: 1 }}
+                      >
+                        <TuneIcon sx={{ fontSize: 16 }} />
+                        Manage / Create Custom Templates...
+                      </MenuItem>
+                    </>
+                  )}
                 </Menu>
               </>
+            )}
+          </Box>
+        )}
+
+        {/* Live Voice Dictation Banner */}
+        {(isListening || voiceError) && !disabled && (
+          <Box
+            sx={{
+              px: 1.5,
+              py: 0.65,
+              bgcolor: voiceError ? '#fef2f2' : '#fff1f2',
+              borderBottom: '1px solid #fecdd3',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1.5,
+            }}
+          >
+            {voiceError ? (
+              <Typography variant="caption" sx={{ color: '#b91c1c', fontWeight: 600 }}>
+                {voiceError}
+              </Typography>
+            ) : (
+              <Typography variant="caption" sx={{ color: '#be123c', fontWeight: 600 }}>
+                ● Listening... {interimTranscript ? `"${interimTranscript}"` : 'Speak findings clearly (say "period", "comma", "new line", "new paragraph")'}
+              </Typography>
+            )}
+            {isListening && (
+              <Button size="small" color="error" onClick={toggleVoiceDictation} sx={{ py: 0, minWidth: 'auto', fontSize: '0.7rem', borderRadius: 0 }}>
+                Stop
+              </Button>
             )}
           </Box>
         )}

@@ -12,6 +12,7 @@ import { testTcpConnectivity, testDicomAssociation, checkOrthancServer } from '@
 import { getDoctorProfileForUser, buildDoctorPatientScope } from '@/lib/database/ensureDoctorSchema';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
+import { ensureSeriesSchema } from '@/lib/database/ensureSeriesSchema';
 import {
   fetchActiveUploadJobs,
   markUploadJobCompleted,
@@ -196,6 +197,7 @@ export async function GET(request, context) {
     if (auth.error) return auth.error;
     try {
       await ensureStorageRetentionSchema();
+      await ensureSeriesSchema();
       const id = Number(slug[1]);
       const [[study]] = await pool.query(
         `SELECT ds.*,
@@ -212,7 +214,10 @@ export async function GET(request, context) {
       if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
 
       const [[files], [archives], [uploads]] = await Promise.all([
-        pool.query('SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY slice_number ASC, id ASC', [id]),
+        pool.query(
+          'SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
+          [id]
+        ),
         pool.query('SELECT * FROM zip_archives WHERE study_db_id = ? ORDER BY id DESC', [id]),
         pool.query('SELECT * FROM drive_uploads WHERE study_db_id = ? ORDER BY id DESC', [id]),
       ]);
@@ -349,6 +354,7 @@ export async function GET(request, context) {
     if (auth.error) return auth.error;
     try {
       await ensureStorageRetentionSchema();
+      await ensureSeriesSchema();
       const id = Number(slug[1]);
       const [[archive]] = await pool.query(
         `SELECT za.*, ds.patient_db_id
@@ -674,9 +680,15 @@ export async function POST(request, context) {
         }
       }
 
-      const storageDate = getClinicDateString();
+      const resumeFolderCandidate = String(body.resume_folder_rel || '').trim();
+      const resumeDateCandidate = String(body.resume_storage_date || '').trim();
+      const isValidResume =
+        /^studies\/\d{4}-\d{2}-\d{2}\/[a-zA-Z0-9_-]{6,80}$/.test(resumeFolderCandidate) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(resumeDateCandidate);
+
+      const storageDate = isValidResume ? resumeDateCandidate : getClinicDateString();
       const folderName = `dicom_${Date.now()}_${uuidv4().slice(0, 8)}`;
-      const folderRel = path.posix.join('studies', storageDate, folderName);
+      const folderRel = isValidResume ? resumeFolderCandidate : path.posix.join('studies', storageDate, folderName);
       const uploadUrl = buildHostingerSignedUrl(
         'upload.php',
         { action: 'upload', folder: folderRel },
@@ -685,6 +697,7 @@ export async function POST(request, context) {
 
       return NextResponse.json({
         alreadySynced: false,
+        resumed: isValidResume,
         storageMode: 'hostinger',
         storageDate,
         folderRel,
@@ -725,6 +738,7 @@ export async function POST(request, context) {
     }
     try {
       await ensureStorageRetentionSchema();
+      await ensureSeriesSchema();
       const config = await getDicomConfigRow();
       const body = await request.json().catch(() => ({}));
       const {
@@ -839,7 +853,7 @@ export async function POST(request, context) {
       const CHUNK_SIZE = 250;
       for (let start = 0; start < files.length; start += CHUNK_SIZE) {
         const chunk = files.slice(start, start + CHUNK_SIZE);
-        const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+        const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
         const values = [];
         for (let offset = 0; offset < chunk.length; offset += 1) {
           const i = start + offset;
@@ -852,12 +866,17 @@ export async function POST(request, context) {
             String(f.mime_type || 'application/octet-stream'),
             Number(f.file_size || 0),
             String(f.sop_instance_uid || `${finalStudyUid}.${i + 1}`).slice(0, 128),
+            f.series_uid ? String(f.series_uid).slice(0, 128) : null,
+            f.series_number !== undefined && f.series_number !== null && Number.isFinite(Number(f.series_number))
+              ? Math.max(0, Math.round(Number(f.series_number)))
+              : null,
+            f.series_description ? String(f.series_description).slice(0, 150) : null,
             Number(f.slice_number || i + 1)
           );
         }
         await pool.query(
           `INSERT INTO dicom_study_files
-            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, series_uid, series_number, series_description, slice_number)
            VALUES ${placeholders}`,
           values
         );
@@ -941,6 +960,86 @@ export async function POST(request, context) {
     }
   }
 
+  // POST /api/dicom/storage/cleanup-orphans — Admin ONLY (Delete incomplete/interrupted folders on Hostinger)
+  if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'cleanup-orphans') {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureStorageRetentionSchema();
+      const cfg = getStorageConfig();
+      if (cfg.mode !== 'hostinger' || !cfg.hostingerConfigured) {
+        return NextResponse.json(
+          { message: 'Orphan folder cleanup applies to Hostinger Private Storage mode.' },
+          { status: 400 }
+        );
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const dryRun = Boolean(body.dryRun);
+      const minAgeMinutes = Math.max(5, Math.min(1440, Number(body.minAgeMinutes ?? 20)));
+
+      const [activeRows] = await pool.query(
+        `SELECT DISTINCT storage_path FROM dicom_studies WHERE storage_path IS NOT NULL AND storage_status = 'Active'`
+      );
+      const keepPaths = activeRows.map((r) => String(r.storage_path || '').trim()).filter(Boolean);
+
+      const remote = await callHostingerEndpoint(
+        'cleanup-orphans.php',
+        { action: 'cleanup_orphans' },
+        {
+          method: 'POST',
+          body: { keep_paths: keepPaths, min_age_minutes: minAgeMinutes, dry_run: dryRun },
+          ttlSeconds: 180,
+        }
+      );
+
+      if (!dryRun && Number(remote.deleted_folder_count || 0) > 0) {
+        await logDicomEvent({
+          level: 'INFO',
+          eventType: 'ORPHAN_CLEANUP',
+          message: `Cleaned ${remote.deleted_folder_count} incomplete/orphan folder(s) on Hostinger (${remote.deleted_files} file(s), ${remote.freed_bytes} bytes freed).`,
+          userId: auth.user.id,
+        });
+        await logActivity({
+          request,
+          user: auth.user,
+          action: 'STORAGE_ORPHAN_CLEANUP',
+          module: 'DICOM Storage',
+          entityType: 'storage_orphans',
+          entityId: String(remote.deleted_folder_count),
+          details: {
+            deleted_folder_count: remote.deleted_folder_count,
+            deleted_files: remote.deleted_files,
+            freed_bytes: remote.freed_bytes,
+            skipped_recent_folders: remote.skipped_recent_folders,
+          },
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        dryRun,
+        minAgeMinutes,
+        deletedFolderCount: Number(remote.deleted_folder_count || 0),
+        deletedFiles: Number(remote.deleted_files || 0),
+        freedBytes: Number(remote.freed_bytes || 0),
+        skippedRecentFolders: Number(remote.skipped_recent_folders || 0),
+        folders: remote.folders || [],
+      });
+    } catch (err) {
+      console.error('[DICOM Storage] Orphan cleanup error:', err);
+      return NextResponse.json(
+        {
+          message:
+            err.message?.includes('404')
+              ? 'Please upload hostinger-storage/cleanup-orphans.php to your Hostinger uploads/ folder first.'
+              : err.message || 'Failed to clean orphan storage folders.',
+        },
+        { status: 500 }
+      );
+    }
+  }
+
   // POST /api/dicom/storage/upload-token — Admin & Technician (direct browser upload to Hostinger)
   if (slug.length === 2 && slug[0] === 'storage' && slug[1] === 'upload-token') {
     const auth = await requireAuth(request, ['Admin', 'Technician']);
@@ -1000,6 +1099,7 @@ export async function POST(request, context) {
     if (auth.error) return auth.error;
     try {
       await ensureStorageRetentionSchema();
+      await ensureSeriesSchema();
       const config = await getDicomConfigRow();
       if (config && !config.manual_import_enabled) {
         return NextResponse.json(
