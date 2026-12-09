@@ -46,9 +46,12 @@ export async function GET(request, context) {
 
         const basePatientJoin = `
           FROM patients p
-          LEFT JOIN patient_orders po ON po.id = (
-            SELECT po2.id FROM patient_orders po2 WHERE po2.patient_db_id = p.id ORDER BY po2.id DESC LIMIT 1
-          )
+          LEFT JOIN (
+            SELECT patient_db_id, MAX(id) AS latest_order_id
+            FROM patient_orders
+            GROUP BY patient_db_id
+          ) latest_po ON latest_po.patient_db_id = p.id
+          LEFT JOIN patient_orders po ON po.id = latest_po.latest_order_id
           LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
           WHERE ${scope.clause}
         `;
@@ -79,9 +82,12 @@ export async function GET(request, context) {
                     COALESCE(rep_rad.full_name, ord_rad.full_name) AS radiologist_name,
                     (${statusExpr}) AS patient_report_status
              FROM patients p
-             LEFT JOIN patient_orders po ON po.id = (
-               SELECT po2.id FROM patient_orders po2 WHERE po2.patient_db_id = p.id ORDER BY po2.id DESC LIMIT 1
-             )
+             LEFT JOIN (
+               SELECT patient_db_id, MAX(id) AS latest_order_id
+               FROM patient_orders
+               GROUP BY patient_db_id
+             ) latest_po ON latest_po.patient_db_id = p.id
+             LEFT JOIN patient_orders po ON po.id = latest_po.latest_order_id
              LEFT JOIN dicom_studies ds ON ds.order_db_id = po.id
              LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
              LEFT JOIN users ord_rad ON ord_rad.id = po.assigned_radiologist_id
@@ -102,13 +108,13 @@ export async function GET(request, context) {
             specialization: 'Referring Physician',
           },
           stats: {
-            totalPatients: kpi?.totalPatients || 0,
-            waitingCount: kpi?.waitingCount || 0,
-            preparedCount: kpi?.preparedCount || 0,
-            receivedCount: kpi?.receivedCount || 0,
-            totalStudies: studiesKpi?.totalStudies || 0,
-            verifiedStudies: studiesKpi?.verifiedStudies || 0,
-            finalizedReports: (kpi?.preparedCount || 0) + (kpi?.receivedCount || 0),
+            totalPatients: Number(kpi?.totalPatients || 0),
+            waitingCount: Number(kpi?.waitingCount || 0),
+            preparedCount: Number(kpi?.preparedCount || 0),
+            receivedCount: Number(kpi?.receivedCount || 0),
+            totalStudies: Number(studiesKpi?.totalStudies || 0),
+            verifiedStudies: Number(studiesKpi?.verifiedStudies || 0),
+            finalizedReports: Number(kpi?.preparedCount || 0) + Number(kpi?.receivedCount || 0),
           },
           recentPatients,
         });

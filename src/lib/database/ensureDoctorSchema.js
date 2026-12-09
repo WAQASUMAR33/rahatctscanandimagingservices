@@ -90,12 +90,12 @@ export async function getDoctorProfileForUser(user) {
 export function buildDoctorPatientScope(doctorProfile, user) {
   if (doctorProfile) {
     return {
-      clause: '(p.referred_doctor_id = ? OR LOWER(TRIM(COALESCE(p.referred_by, ""))) = LOWER(TRIM(?)))',
+      clause: "(p.referred_doctor_id = ? OR LOWER(TRIM(COALESCE(p.referred_by, ''))) = LOWER(TRIM(?)))",
       params: [doctorProfile.id, doctorProfile.full_name],
     };
   }
   return {
-    clause: 'LOWER(TRIM(COALESCE(p.referred_by, ""))) = LOWER(TRIM(?))',
+    clause: "LOWER(TRIM(COALESCE(p.referred_by, ''))) = LOWER(TRIM(?))",
     params: [user.full_name || ''],
   };
 }

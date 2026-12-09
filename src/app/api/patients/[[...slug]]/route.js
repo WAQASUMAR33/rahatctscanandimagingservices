@@ -163,11 +163,12 @@ export async function GET(request, context) {
       const baseJoins = `
         FROM patients p
         LEFT JOIN users reg_u ON reg_u.id = p.registered_by
-        LEFT JOIN patient_orders po ON po.id = (
-          SELECT po2.id FROM patient_orders po2
-          WHERE po2.patient_db_id = p.id
-          ORDER BY po2.id DESC LIMIT 1
-        )
+        LEFT JOIN (
+          SELECT patient_db_id, MAX(id) AS latest_order_id
+          FROM patient_orders
+          GROUP BY patient_db_id
+        ) latest_po ON latest_po.patient_db_id = p.id
+        LEFT JOIN patient_orders po ON po.id = latest_po.latest_order_id
         LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
         LEFT JOIN users ord_rad ON ord_rad.id = po.assigned_radiologist_id
         LEFT JOIN users rep_rad ON rep_rad.id = rr.radiologist_id
