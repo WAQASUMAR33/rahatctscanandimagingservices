@@ -94,9 +94,9 @@ export async function generatePatientSlipPdfDoc({
 
   const pageW = 210;
   const pageH = 297;
-  const marginX = 12;
-  const rightX = pageW - marginX; // 198 mm
-  const contentW = rightX - marginX; // 186 mm
+  const marginX = 11;
+  const rightX = pageW - marginX; // 199 mm
+  const contentW = rightX - marginX; // 188 mm
 
   // Brand Palette (High contrast in both color and monochrome laser printing)
   const NAVY = [7, 54, 74];       // #07364a
@@ -107,7 +107,6 @@ export async function generatePatientSlipPdfDoc({
   const BORDER = [203, 213, 225]; // #cbd5e1
   const SOFT_BG = [248, 250, 252];// #f8fafc
   const HEADER_BG = [241, 245, 249]; // #f1f5f9
-  const NOTE_BG = [240, 249, 255];   // #f0f9ff
 
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const tagline = (branding.tagline || '').trim();
@@ -115,9 +114,6 @@ export async function generatePatientSlipPdfDoc({
   const phones = [branding.phone_primary, branding.phone_secondary].filter(Boolean).join('  |  ');
   const emailWeb = [branding.email, branding.website].filter(Boolean).join('  |  ');
   const regNo = (branding.registration_no || '').trim();
-  const footerNote =
-    (branding.receipt_footer_note || '').trim() ||
-    'Please bring this official slip along when collecting your CT scan report.';
 
   const items = normalizeSlipItems(order);
   const totalAmount = Number(
@@ -133,30 +129,30 @@ export async function generatePatientSlipPdfDoc({
   const qrUrl = buildPublicReportUrl(order);
   const [logo, qrDataUrl] = await Promise.all([
     loadLogoAsPng(branding.logo_url),
-    qrUrl ? generateQrDataUrl(qrUrl, 260) : Promise.resolve(null),
+    qrUrl ? generateQrDataUrl(qrUrl, 280) : Promise.resolve(null),
   ]);
 
   // =========================================================================
   // 0. TOP EXECUTIVE COLOR ACCENT BAR
   // =========================================================================
   doc.setFillColor(...PRIMARY);
-  doc.rect(0, 0, pageW, 3.2, 'F');
+  doc.rect(0, 0, pageW, 3.8, 'F');
   doc.setFillColor(...TEAL);
-  doc.rect(0, 3.2, pageW, 0.9, 'F');
+  doc.rect(0, 3.8, pageW, 1.1, 'F');
 
   // =========================================================================
-  // 1. EXECUTIVE HOSPITAL BRANDING HEADER CARD
+  // 1. EXECUTIVE HOSPITAL BRANDING HEADER CARD (Enlarged full-A4 scale)
   // =========================================================================
-  const headerTopY = 9;
-  const headerH = 26;
+  const headerTopY = 9.5;
+  const headerH = 31;
   doc.setFillColor(...SOFT_BG);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.3);
+  doc.setLineWidth(0.35);
   doc.rect(marginX, headerTopY, contentW, headerH, 'FD');
 
   // Left Logo Frame
-  const logoMaxW = 28;
-  const logoMaxH = 20;
+  const logoMaxW = 32;
+  const logoMaxH = 24;
   if (logo?.dataUrl) {
     const ratio = Math.min(logoMaxW / logo.width, logoMaxH / logo.height);
     const drawW = logo.width * ratio;
@@ -167,35 +163,35 @@ export async function generatePatientSlipPdfDoc({
   }
 
   // Right Status Badge Box
-  const stampW = 40;
-  const stampH = 20;
-  const stampX = rightX - stampW - 3;
-  const stampY = headerTopY + 3;
+  const stampW = 44;
+  const stampH = 24;
+  const stampX = rightX - stampW - 3.5;
+  const stampY = headerTopY + 3.5;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(...PRIMARY);
-  doc.setLineWidth(0.35);
+  doc.setLineWidth(0.4);
   doc.rect(stampX, stampY, stampW, stampH, 'FD');
 
   doc.setFillColor(...PRIMARY);
-  doc.rect(stampX, stampY, stampW, 5.4, 'F');
+  doc.rect(stampX, stampY, stampW, 6.2, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.setFontSize(8);
   doc.setTextColor(255, 255, 255);
-  doc.text('PATIENT SLIP', stampX + stampW / 2, stampY + 3.8, { align: 'center' });
+  doc.text('PATIENT SLIP', stampX + stampW / 2, stampY + 4.4, { align: 'center' });
 
-  doc.setFontSize(7.8);
+  doc.setFontSize(8.8);
   doc.setTextColor(...DARK);
-  doc.text(String(order.receipt_number || 'RCP-0001'), stampX + stampW / 2, stampY + 10.2, { align: 'center' });
+  doc.text(String(order.receipt_number || 'RCP-0001'), stampX + stampW / 2, stampY + 11.8, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
+  doc.setFontSize(7.6);
   doc.setTextColor(...SLATE);
-  doc.text(String(order.order_id || 'ORD-0001'), stampX + stampW / 2, stampY + 14.1, { align: 'center' });
+  doc.text(String(order.order_id || 'ORD-0001'), stampX + stampW / 2, stampY + 16.4, { align: 'center' });
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.setFontSize(8.2);
   doc.setTextColor(...statusRgb);
-  doc.text(paymentStatus.toUpperCase(), stampX + stampW / 2, stampY + 18.2, { align: 'center' });
+  doc.text(paymentStatus.toUpperCase(), stampX + stampW / 2, stampY + 21.5, { align: 'center' });
 
   // Center Hospital Typography
   const centerLeft = marginX + (logo ? logoMaxW + 8 : 6);
@@ -203,30 +199,30 @@ export async function generatePatientSlipPdfDoc({
   const centerBlockW = centerRight - centerLeft;
   const centerX = centerLeft + centerBlockW / 2;
 
-  let hy = headerTopY + 7.2;
+  let hy = headerTopY + 8.4;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
+  doc.setFontSize(14.5);
   doc.setTextColor(...NAVY);
   const nameLines = doc.splitTextToSize(hospitalName.toUpperCase(), centerBlockW);
   doc.text(nameLines, centerX, hy, { align: 'center' });
-  hy += nameLines.length * 4.8;
+  hy += nameLines.length * 5.4;
 
   if (tagline) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.4);
+    doc.setFontSize(9.4);
     doc.setTextColor(...TEAL);
     const tagLines = doc.splitTextToSize(tagline, centerBlockW);
     doc.text(tagLines, centerX, hy, { align: 'center' });
-    hy += tagLines.length * 3.8;
+    hy += tagLines.length * 4.3;
   }
 
   if (address) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.7);
+    doc.setFontSize(8.5);
     doc.setTextColor(...SLATE);
     const addrLines = doc.splitTextToSize(address, centerBlockW);
     doc.text(addrLines, centerX, hy, { align: 'center' });
-    hy += addrLines.length * 3.5;
+    hy += addrLines.length * 4.0;
   }
 
   const contactBits = [phones ? `Ph: ${phones}` : '', emailWeb, regNo ? `Reg: ${regNo}` : '']
@@ -234,49 +230,49 @@ export async function generatePatientSlipPdfDoc({
     .join('   |   ');
   if (contactBits) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.3);
+    doc.setFontSize(8.1);
     doc.setTextColor(...SLATE);
     const contactLines = doc.splitTextToSize(contactBits, centerBlockW);
     doc.text(contactLines, centerX, hy, { align: 'center' });
   }
 
-  let y = headerTopY + headerH + 4;
+  let y = headerTopY + headerH + 5;
 
   // =========================================================================
   // 2. TITLE RIBBON (OFFICIAL PATIENT SLIP | ***Original*** | ORDER DATE)
   // =========================================================================
-  const ribbonH = 8;
+  const ribbonH = 9.5;
   doc.setFillColor(...HEADER_BG);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.25);
+  doc.setLineWidth(0.3);
   doc.rect(marginX, y, contentW, ribbonH, 'FD');
   doc.setFillColor(...PRIMARY);
-  doc.rect(marginX, y, 2.6, ribbonH, 'F');
+  doc.rect(marginX, y, 3, ribbonH, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(9.6);
   doc.setTextColor(...NAVY);
-  doc.text('OFFICIAL PATIENT REGISTRATION SLIP', marginX + 5.5, y + 5.3);
+  doc.text('OFFICIAL PATIENT REGISTRATION SLIP', marginX + 6, y + 6.3);
 
-  doc.setFontSize(8.8);
+  doc.setFontSize(9.8);
   doc.setTextColor(...DARK);
-  doc.text(copyLabel, pageW / 2, y + 5.3, { align: 'center' });
+  doc.text(copyLabel, pageW / 2, y + 6.3, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.6);
+  doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
-  doc.text(`Order Date: ${formatSlipDateTime(order.created_at)}`, rightX - 3.5, y + 5.3, { align: 'right' });
+  doc.text(`Order Date: ${formatSlipDateTime(order.created_at)}`, rightX - 4, y + 6.3, { align: 'right' });
 
-  y += ribbonH + 5;
+  y += ribbonH + 6;
 
   // =========================================================================
   // 3. TWO-COLUMN STRUCTURED PATIENT & ORDER INFORMATION PANELS
   // =========================================================================
-  const gap = 4;
+  const gap = 4.5;
   const leftCardW = 114;
-  const rightCardW = contentW - leftCardW - gap; // 68 mm
+  const rightCardW = contentW - leftCardW - gap; // 69.5 mm
   const rightCardX = marginX + leftCardW + gap;
-  const cardHeaderH = 6.8;
+  const cardHeaderH = 8.2;
 
   const guardianLabel =
     order.guardian_relation === 'W/O'
@@ -310,120 +306,120 @@ export async function generatePatientSlipPdfDoc({
     ['Order Date', formatSlipDateTime(order.created_at).slice(0, 16), false, DARK],
   ];
 
-  const rowH = 5.9;
-  const infoCardH = cardHeaderH + Math.max(patientRows.length, visitRows.length) * rowH + 2.5;
+  const rowH = 7.3;
+  const infoCardH = cardHeaderH + Math.max(patientRows.length, visitRows.length) * rowH + 3;
 
   // Left Card: Patient Information
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.3);
+  doc.setLineWidth(0.35);
   doc.rect(marginX, y, leftCardW, infoCardH, 'FD');
   doc.setFillColor(...NAVY);
   doc.rect(marginX, y, leftCardW, cardHeaderH, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFontSize(9.2);
   doc.setTextColor(255, 255, 255);
-  doc.text('PATIENT INFORMATION', marginX + 3.5, y + 4.7);
+  doc.text('PATIENT INFORMATION', marginX + 4, y + 5.6);
 
-  let py = y + cardHeaderH + 4.6;
+  let py = y + cardHeaderH + 5.4;
   patientRows.forEach(([lbl, val, isBold, colorRgb], idx) => {
     if (idx > 0) {
-      doc.setDrawColor(236, 240, 245);
-      doc.setLineWidth(0.2);
-      doc.line(marginX + 2.5, py - 4.1, marginX + leftCardW - 2.5, py - 4.1);
+      doc.setDrawColor(232, 237, 243);
+      doc.setLineWidth(0.22);
+      doc.line(marginX + 3, py - 4.9, marginX + leftCardW - 3, py - 4.9);
     }
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.1);
+    doc.setFontSize(9.2);
     doc.setTextColor(...SLATE);
-    doc.text(`${lbl}:`, marginX + 3.5, py);
+    doc.text(`${lbl}:`, marginX + 4, py);
 
     doc.setFont('helvetica', isBold ? 'bold' : 'normal');
-    doc.setFontSize(8.3);
+    doc.setFontSize(9.5);
     doc.setTextColor(...colorRgb);
-    const clipped = doc.splitTextToSize(String(val), leftCardW - 41)[0] || String(val);
-    doc.text(clipped, marginX + 38, py);
+    const clipped = doc.splitTextToSize(String(val), leftCardW - 44)[0] || String(val);
+    doc.text(clipped, marginX + 41, py);
     py += rowH;
   });
 
   // Right Card: Order & Visit Summary
   doc.setFillColor(...SOFT_BG);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.3);
+  doc.setLineWidth(0.35);
   doc.rect(rightCardX, y, rightCardW, infoCardH, 'FD');
   doc.setFillColor(...PRIMARY);
   doc.rect(rightCardX, y, rightCardW, cardHeaderH, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFontSize(9.2);
   doc.setTextColor(255, 255, 255);
-  doc.text('ORDER & VISIT DETAILS', rightCardX + 3.5, y + 4.7);
+  doc.text('ORDER & VISIT DETAILS', rightCardX + 4, y + 5.6);
 
-  let vy = y + cardHeaderH + 4.6;
+  let vy = y + cardHeaderH + 5.4;
   visitRows.forEach(([lbl, val, isBold, colorRgb], idx) => {
     if (idx > 0) {
-      doc.setDrawColor(232, 237, 243);
-      doc.setLineWidth(0.2);
-      doc.line(rightCardX + 2.5, vy - 4.1, rightCardX + rightCardW - 2.5, vy - 4.1);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.22);
+      doc.line(rightCardX + 3, vy - 4.9, rightCardX + rightCardW - 3, vy - 4.9);
     }
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
+    doc.setFontSize(8.7);
     doc.setTextColor(...SLATE);
-    doc.text(`${lbl}:`, rightCardX + 3, vy);
+    doc.text(`${lbl}:`, rightCardX + 3.5, vy);
 
     doc.setFont('helvetica', isBold ? 'bold' : 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(9);
     doc.setTextColor(...colorRgb);
-    const clipped = doc.splitTextToSize(String(val), rightCardW - 30)[0] || String(val);
-    doc.text(clipped, rightCardX + rightCardW - 3, vy, { align: 'right' });
+    const clipped = doc.splitTextToSize(String(val), rightCardW - 31)[0] || String(val);
+    doc.text(clipped, rightCardX + rightCardW - 3.5, vy, { align: 'right' });
     vy += rowH;
   });
 
-  y += infoCardH + 6;
+  y += infoCardH + 7.5;
 
   // =========================================================================
   // 4. ORDER DETAILS — BORDERED DIAGNOSTIC TESTS TABLE
   // =========================================================================
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.2);
+  doc.setFontSize(10.5);
   doc.setTextColor(...NAVY);
   doc.text('ORDER DETAILS — DIAGNOSTIC SCANS', marginX, y);
-  y += 2.5;
+  y += 3;
 
-  const tblHeaderH = 7.2;
+  const tblHeaderH = 8.6;
   doc.setFillColor(...NAVY);
   doc.setDrawColor(...NAVY);
-  doc.setLineWidth(0.3);
+  doc.setLineWidth(0.35);
   doc.rect(marginX, y, contentW, tblHeaderH, 'FD');
 
-  const colNumX = marginX + 3;
-  const colCodeX = marginX + 12;
-  const colAccX = marginX + 37;
-  const colDescX = marginX + 74;
-  const colPriceX = rightX - 3.5;
+  const colNumX = marginX + 3.5;
+  const colCodeX = marginX + 13;
+  const colAccX = marginX + 39;
+  const colDescX = marginX + 76;
+  const colPriceX = rightX - 4;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.1);
+  doc.setFontSize(9.1);
   doc.setTextColor(255, 255, 255);
-  doc.text('#', colNumX, y + 4.9);
-  doc.text('Test Code', colCodeX, y + 4.9);
-  doc.text('Acc No.', colAccX, y + 4.9);
-  doc.text('Test / Scan Description', colDescX, y + 4.9);
-  doc.text('Price (PKR)', colPriceX, y + 4.9, { align: 'right' });
+  doc.text('#', colNumX, y + 5.8);
+  doc.text('Test Code', colCodeX, y + 5.8);
+  doc.text('Acc No.', colAccX, y + 5.8);
+  doc.text('Test / Scan Description', colDescX, y + 5.8);
+  doc.text('Price (PKR)', colPriceX, y + 5.8, { align: 'right' });
 
   y += tblHeaderH;
 
-  const descMaxW = colPriceX - colDescX - 24;
+  const descMaxW = colPriceX - colDescX - 26;
   items.forEach((item, idx) => {
     const descLines = doc.splitTextToSize(String(item.description), descMaxW);
-    const rH = Math.max(8, descLines.length * 4.4 + 3.4);
+    const rH = Math.max(9.8, descLines.length * 5.0 + 4.4);
 
     doc.setFillColor(idx % 2 === 1 ? 248 : 255, idx % 2 === 1 ? 250 : 255, idx % 2 === 1 ? 252 : 255);
     doc.setDrawColor(...BORDER);
-    doc.setLineWidth(0.25);
+    doc.setLineWidth(0.28);
     doc.rect(marginX, y, contentW, rH, 'FD');
 
-    const textY = y + 5.2;
+    const textY = y + 6.3;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.4);
+    doc.setFontSize(9.4);
     doc.setTextColor(...SLATE);
     doc.text(String(idx + 1), colNumX, textY);
 
@@ -446,22 +442,22 @@ export async function generatePatientSlipPdfDoc({
     y += rH;
   });
 
-  y += 6.5;
+  y += 7.5;
 
   // =========================================================================
   // 5. TWO-COLUMN CLINICAL HISTORY & PAYMENT SUMMARY SECTION
   // =========================================================================
   const histW = 104;
-  const payW = contentW - histW - gap; // 78 mm
+  const payW = contentW - histW - gap; // 79.5 mm
   const payX = marginX + histW + gap;
 
   const historyText = String(order.clinical_history || '').trim() || 'No clinical history recorded.';
   const rawHistoryLines = historyText.replace(/\r\n/g, '\n').split('\n');
   const wrappedHistory = [];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.3);
+  doc.setFontSize(9.3);
   for (const line of rawHistoryLines) {
-    const parts = doc.splitTextToSize(line.trim() || ' ', histW - 7);
+    const parts = doc.splitTextToSize(line.trim() || ' ', histW - 8);
     wrappedHistory.push(...parts);
   }
   const shownHistory = wrappedHistory.slice(0, 10);
@@ -488,161 +484,121 @@ export async function generatePatientSlipPdfDoc({
     false,
   ]);
 
-  const histNeededH = cardHeaderH + Math.max(26, shownHistory.length * 4.5 + 8);
-  const payNeededH = cardHeaderH + paymentRows.length * 7.2 + 5;
+  const payRowStep = 8.6;
+  const histNeededH = cardHeaderH + Math.max(38, shownHistory.length * 5.0 + 10);
+  const payNeededH = cardHeaderH + paymentRows.length * payRowStep + 6;
   const lowerCardH = Math.max(histNeededH, payNeededH);
 
   // Left Panel: Clinical History
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.3);
+  doc.setLineWidth(0.35);
   doc.rect(marginX, y, histW, lowerCardH, 'FD');
   doc.setFillColor(...HEADER_BG);
   doc.rect(marginX, y, histW, cardHeaderH, 'F');
   doc.setDrawColor(...BORDER);
   doc.line(marginX, y + cardHeaderH, marginX + histW, y + cardHeaderH);
   doc.setFillColor(...TEAL);
-  doc.rect(marginX, y, 2.2, cardHeaderH, 'F');
+  doc.rect(marginX, y, 2.6, cardHeaderH, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFontSize(9.2);
   doc.setTextColor(...NAVY);
-  doc.text('CLINICAL HISTORY / INDICATION', marginX + 5, y + 4.7);
+  doc.text('CLINICAL HISTORY / INDICATION', marginX + 5.5, y + 5.6);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.3);
+  doc.setFontSize(9.3);
   doc.setTextColor(...DARK);
-  doc.text(shownHistory, marginX + 3.5, y + cardHeaderH + 5.2);
+  doc.text(shownHistory, marginX + 4, y + cardHeaderH + 6.2);
 
   // Right Panel: Payment Summary
   doc.setFillColor(...SOFT_BG);
   doc.setDrawColor(...PRIMARY);
-  doc.setLineWidth(0.35);
+  doc.setLineWidth(0.4);
   doc.rect(payX, y, payW, lowerCardH, 'FD');
   doc.setFillColor(...PRIMARY);
   doc.rect(payX, y, payW, cardHeaderH, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFontSize(9.2);
   doc.setTextColor(255, 255, 255);
-  doc.text('PAYMENT SUMMARY', payX + 3.5, y + 4.7);
+  doc.text('PAYMENT SUMMARY', payX + 4, y + 5.6);
 
-  let payY = y + cardHeaderH + 5.6;
+  let payY = y + cardHeaderH + 6.6;
   for (const [pLbl, pVal, bold, colorRgb, highlight] of paymentRows) {
     if (highlight) {
       doc.setFillColor(226, 238, 244);
-      doc.rect(payX + 0.4, payY - 4.5, payW - 0.8, 6.8, 'F');
+      doc.rect(payX + 0.5, payY - 5.3, payW - 1, 7.8, 'F');
     }
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
-    doc.setFontSize(bold ? 8.6 : 8.2);
+    doc.setFontSize(bold ? 9.8 : 9.2);
     doc.setTextColor(...colorRgb);
-    doc.text(pLbl, payX + 3.5, payY);
-    doc.text(pVal, payX + payW - 3.5, payY, { align: 'right' });
-    payY += 7.2;
+    doc.text(pLbl, payX + 4, payY);
+    doc.text(pVal, payX + payW - 4, payY, { align: 'right' });
+    payY += payRowStep;
   }
 
-  y += lowerCardH + 6;
-
   // =========================================================================
-  // 6. IMPORTANT PATIENT NOTICE BANNER + ONLINE REPORT QR VERIFICATION BOX
+  // 6. SIGNATURE ROW + CENTERED SCAN-FOR-REPORT QR CODE (Above pinned footer)
   // =========================================================================
-  const qrCardW = 36;
-  const noticeGap = 4;
-  const noticeW = qrDataUrl ? contentW - qrCardW - noticeGap : contentW; // 146 mm when QR present
-  const qrBoxH = 34;
+  const footerBoxY = pageH - 35;
+  const sigY = footerBoxY - 10;
 
-  const notePrefixed = /^note\s*:/i.test(footerNote) ? footerNote : `Note: ${footerNote}`;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.1);
-  const noteLines = doc.splitTextToSize(notePrefixed, noticeW - 10);
-  const qrHintText =
-    'Scan the QR code with your mobile camera to check report status or view & download your finalized CT scan report online.';
-  const qrHintLines = doc.splitTextToSize(qrHintText, noticeW - 10);
-
-  const noteBoxH = qrDataUrl
-    ? Math.max(qrBoxH, noteLines.length * 4.2 + qrHintLines.length * 4.0 + 11)
-    : Math.max(10, noteLines.length * 4.4 + 4.5);
-
-  doc.setFillColor(...NOTE_BG);
-  doc.setDrawColor(186, 230, 253);
-  doc.setLineWidth(0.25);
-  doc.rect(marginX, y, noticeW, noteBoxH, 'FD');
-  doc.setFillColor(...PRIMARY);
-  doc.rect(marginX, y, 2.4, noteBoxH, 'F');
+  doc.setDrawColor(...SLATE);
+  doc.setLineWidth(0.3);
+  doc.line(marginX, sigY, marginX + 58, sigY);
+  doc.line(rightX - 60, sigY, rightX, sigY);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.1);
-  doc.setTextColor(...NAVY);
-  doc.text(noteLines, marginX + 5.5, y + 5.2);
+  doc.setFontSize(8.4);
+  doc.setTextColor(...SLATE);
+  doc.text('Patient / Attendant Signature', marginX + 29, sigY + 4.8, { align: 'center' });
+  doc.text('Reception / Cashier Signature & Stamp', rightX - 30, sigY + 4.8, { align: 'center' });
 
+  // Clean Centered QR Code Card right between the two signatures
   if (qrDataUrl) {
-    const hintStartY = y + 5.2 + noteLines.length * 4.2 + 2.4;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
-    doc.setTextColor(...PRIMARY);
-    doc.text('ONLINE DIGITAL REPORT ACCESS:', marginX + 5.5, hintStartY);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.6);
-    doc.setTextColor(...SLATE);
-    doc.text(qrHintLines, marginX + 5.5, hintStartY + 4.1);
+    const qrCardW = 38;
+    const qrCardH = 34;
+    const qrX = pageW / 2 - qrCardW / 2;
+    const qrY = footerBoxY - qrCardH - 4.5;
 
-    // Right Framed QR Code Box
-    const qrX = marginX + noticeW + noticeGap;
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(...PRIMARY);
-    doc.setLineWidth(0.35);
-    doc.rect(qrX, y, qrCardW, noteBoxH, 'FD');
+    doc.setLineWidth(0.4);
+    doc.rect(qrX, qrY, qrCardW, qrCardH, 'FD');
 
     doc.setFillColor(...PRIMARY);
-    doc.rect(qrX, y, qrCardW, 5.2, 'F');
+    doc.rect(qrX, qrY, qrCardW, 5.4, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.6);
+    doc.setFontSize(6.8);
     doc.setTextColor(255, 255, 255);
-    doc.text('SCAN FOR REPORT', qrX + qrCardW / 2, y + 3.6, { align: 'center' });
+    doc.text('SCAN FOR REPORT', qrX + qrCardW / 2, qrY + 3.8, { align: 'center' });
 
-    const qrImgSize = Math.min(23.5, noteBoxH - 10.5);
-    const qrImgX = qrX + (qrCardW - qrImgSize) / 2;
-    const qrImgY = y + 6.4;
-    doc.addImage(qrDataUrl, 'PNG', qrImgX, qrImgY, qrImgSize, qrImgSize);
+    const qrImgSize = 23.5;
+    doc.addImage(qrDataUrl, 'PNG', qrX + (qrCardW - qrImgSize) / 2, qrY + 6.2, qrImgSize, qrImgSize);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.4);
+    doc.setFontSize(6.5);
     doc.setTextColor(...NAVY);
     doc.text(
       String(order.receipt_number || order.order_id || ''),
       qrX + qrCardW / 2,
-      y + noteBoxH - 1.7,
+      qrY + qrCardH - 1.5,
       { align: 'center' }
     );
   }
 
   // =========================================================================
-  // 7. SIGNATURE & STAMP ROW (Above pinned bottom footer)
+  // 7. PINNED BOTTOM OPERATOR & AUDIT FOOTER BAND
   // =========================================================================
-  const sigY = pageH - 44;
-  doc.setDrawColor(...SLATE);
-  doc.setLineWidth(0.25);
-  doc.line(marginX, sigY, marginX + 54, sigY);
-  doc.line(rightX - 58, sigY, rightX, sigY);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.6);
-  doc.setTextColor(...SLATE);
-  doc.text('Patient / Attendant Signature', marginX + 27, sigY + 4.2, { align: 'center' });
-  doc.text('Reception / Cashier Signature & Stamp', rightX - 29, sigY + 4.2, { align: 'center' });
-
-  // =========================================================================
-  // 8. PINNED BOTTOM OPERATOR & AUDIT FOOTER BAND
-  // =========================================================================
-  const footerBoxY = pageH - 34;
-  const footerBoxH = 19;
+  const footerBoxH = 20;
 
   doc.setFillColor(...SOFT_BG);
   doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.25);
+  doc.setLineWidth(0.3);
   doc.rect(marginX, footerBoxY, contentW, footerBoxH, 'FD');
   doc.setFillColor(...PRIMARY);
-  doc.rect(marginX, footerBoxY, contentW, 0.9, 'F');
+  doc.rect(marginX, footerBoxY, contentW, 1.1, 'F');
 
   const empId = order.registered_by_code || '—';
   const empName = order.registered_by_name || 'Reception Desk';
@@ -652,7 +608,7 @@ export async function generatePatientSlipPdfDoc({
 
   const drawFooterField = (xPos, yPos, label, val) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.6);
+    doc.setFontSize(8.3);
     doc.setTextColor(...SLATE);
     doc.text(`${label}: `, xPos, yPos);
     const lw = doc.getTextWidth(`${label}: `);
@@ -661,23 +617,23 @@ export async function generatePatientSlipPdfDoc({
     doc.text(String(val), xPos + lw, yPos);
   };
 
-  drawFooterField(marginX + 3.5, footerBoxY + 6.4, 'Employee ID', empId);
-  drawFooterField(marginX + 62, footerBoxY + 6.4, 'Employee Name', empName);
-  drawFooterField(marginX + 132, footerBoxY + 6.4, 'Designation', designation);
+  drawFooterField(marginX + 4, footerBoxY + 7.0, 'Employee ID', empId);
+  drawFooterField(marginX + 64, footerBoxY + 7.0, 'Employee Name', empName);
+  drawFooterField(marginX + 134, footerBoxY + 7.0, 'Designation', designation);
 
-  drawFooterField(marginX + 3.5, footerBoxY + 12.2, 'Work Order By', empName);
-  drawFooterField(marginX + 62, footerBoxY + 12.2, 'Printed By', printedBy);
-  drawFooterField(marginX + 132, footerBoxY + 12.2, 'Advised By', advisedBy);
+  drawFooterField(marginX + 4, footerBoxY + 13.6, 'Work Order By', empName);
+  drawFooterField(marginX + 64, footerBoxY + 13.6, 'Printed By', printedBy);
+  drawFooterField(marginX + 134, footerBoxY + 13.6, 'Advised By', advisedBy);
 
   // Micro bottom line + bottom brand edge accent
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
+  doc.setFontSize(7.6);
   doc.setTextColor(...SLATE);
-  doc.text(hospitalName, marginX, pageH - 9);
-  doc.text(`Printed At: ${formatSlipDateTime(new Date())}`, rightX, pageH - 9, { align: 'right' });
+  doc.text(hospitalName, marginX, pageH - 8.5);
+  doc.text(`Printed At: ${formatSlipDateTime(new Date())}`, rightX, pageH - 8.5, { align: 'right' });
 
   doc.setFillColor(...PRIMARY);
-  doc.rect(0, pageH - 2.5, pageW, 2.5, 'F');
+  doc.rect(0, pageH - 2.8, pageW, 2.8, 'F');
 
   return doc;
 }

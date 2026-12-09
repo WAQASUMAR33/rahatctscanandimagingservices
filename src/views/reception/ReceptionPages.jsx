@@ -800,7 +800,7 @@ export function RegisterPatientPage() {
         </Grid>
       </Box>
 
-      <Dialog open={Boolean(createdOrder)} onClose={() => setCreatedOrder(null)} maxWidth="md" fullWidth>
+      <Dialog open={Boolean(createdOrder)} onClose={() => setCreatedOrder(null)} maxWidth="lg" fullWidth>
         <DialogTitle className="no-print">Official A4 Patient Slip — {createdOrder?.receipt_number}</DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
           {createdOrder && <PrintableReceipt branding={branding} order={createdOrder} printedByName={user?.full_name} />}
@@ -1620,7 +1620,7 @@ export function ReceiptsPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={Boolean(selectedReceipt)} onClose={() => setSelectedReceipt(null)} maxWidth="md" fullWidth>
+      <Dialog open={Boolean(selectedReceipt)} onClose={() => setSelectedReceipt(null)} maxWidth="lg" fullWidth>
         <DialogTitle className="no-print">Official A4 Patient Slip — {selectedReceipt?.receipt_number}</DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
           {selectedReceipt && <PrintableReceipt branding={branding} order={selectedReceipt} printedByName={user?.full_name} />}
@@ -1861,7 +1861,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
         </CardContent>
       </Card>
 
-      <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="md" fullWidth>
+      <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="lg" fullWidth>
         <DialogTitle className="no-print">Official A4 Radiology Report — {viewReport?.report_id}</DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
           {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}

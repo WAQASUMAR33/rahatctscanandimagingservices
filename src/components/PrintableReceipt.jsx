@@ -69,11 +69,6 @@ export default function PrintableReceipt({
   const paymentStatus = String(order.payment_status || 'Paid');
   const statusColor = getStatusColor(paymentStatus);
 
-  const footerNoteRaw =
-    (branding.receipt_footer_note || '').trim() ||
-    'Please bring this official slip along when collecting your CT scan report.';
-  const footerNote = /^note\s*:/i.test(footerNoteRaw) ? footerNoteRaw : `Note: ${footerNoteRaw}`;
-
   const empId = order.registered_by_code || '—';
   const empName = order.registered_by_name || 'Reception Desk';
   const designation = order.registered_by_role || 'Receptionist';
@@ -115,7 +110,7 @@ export default function PrintableReceipt({
         boxShadow: '0 4px 16px rgba(15, 23, 42, 0.08)',
         borderRadius: 0,
         overflow: 'hidden',
-        minHeight: { xs: 'auto', sm: 760 },
+        minHeight: { xs: 'auto', sm: 920 },
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
@@ -124,30 +119,30 @@ export default function PrintableReceipt({
     >
       {/* Top Executive Accent Bar */}
       <Box>
-        <Box sx={{ height: 6, bgcolor: '#0b5574' }} />
-        <Box sx={{ height: 2, bgcolor: '#0d9488' }} />
+        <Box sx={{ height: 7, bgcolor: '#0b5574' }} />
+        <Box sx={{ height: 2.5, bgcolor: '#0d9488' }} />
 
-        <Box sx={{ p: { xs: 1.8, sm: 2.6 } }}>
-          {/* 1. Executive Hospital Branding Header Card */}
+        <Box sx={{ p: { xs: 2, sm: 3.2 } }}>
+          {/* 1. Executive Hospital Branding Header Card (Enlarged full-A4 scale) */}
           <Box
             sx={{
               bgcolor: '#f8fafc',
               border: '1px solid #cbd5e1',
-              p: 1.5,
+              p: 2,
               display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: branding.logo_url ? '84px 1fr 122px' : '1fr 122px' },
+              gridTemplateColumns: { xs: '1fr', sm: branding.logo_url ? '96px 1fr 142px' : '1fr 142px' },
               alignItems: 'center',
-              gap: 1.5,
-              mb: 1.4,
+              gap: 1.75,
+              mb: 1.8,
             }}
           >
             {branding.logo_url && (
-              <Box sx={{ display: 'flex', justifyContent: { xs: 'center', sm: 'center' } }}>
+              <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                 <Box
                   component="img"
                   src={branding.logo_url}
                   alt={hospitalName}
-                  sx={{ height: 58, maxWidth: 84, objectFit: 'contain' }}
+                  sx={{ height: 68, maxWidth: 96, objectFit: 'contain' }}
                 />
               </Box>
             )}
@@ -156,7 +151,7 @@ export default function PrintableReceipt({
               <Typography
                 sx={{
                   fontWeight: 800,
-                  fontSize: { xs: '0.94rem', sm: '1.08rem' },
+                  fontSize: { xs: '1.05rem', sm: '1.26rem' },
                   textTransform: 'uppercase',
                   letterSpacing: '0.02em',
                   color: '#07364a',
@@ -166,17 +161,17 @@ export default function PrintableReceipt({
                 {hospitalName}
               </Typography>
               {branding.tagline && (
-                <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#0d9488', mt: 0.25 }}>
+                <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: '#0d9488', mt: 0.3 }}>
                   {branding.tagline}
                 </Typography>
               )}
               {branding.address && (
-                <Typography sx={{ fontSize: '0.7rem', color: '#475569', mt: 0.2 }}>
+                <Typography sx={{ fontSize: '0.8rem', color: '#475569', mt: 0.25 }}>
                   {branding.address}
                 </Typography>
               )}
               {contactLine && (
-                <Typography sx={{ fontSize: '0.68rem', color: '#475569', mt: 0.15 }}>
+                <Typography sx={{ fontSize: '0.77rem', color: '#475569', mt: 0.2 }}>
                   {contactLine}
                 </Typography>
               )}
@@ -186,25 +181,25 @@ export default function PrintableReceipt({
             <Box
               sx={{
                 bgcolor: '#ffffff',
-                border: '1px solid #0b5574',
+                border: '1.5px solid #0b5574',
                 textAlign: 'center',
                 justifySelf: { xs: 'center', sm: 'end' },
-                width: 122,
+                width: 142,
               }}
             >
-              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', py: 0.3 }}>
-                <Typography sx={{ fontSize: '0.62rem', fontWeight: 800, letterSpacing: '0.06em' }}>
+              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', py: 0.4 }}>
+                <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.06em' }}>
                   PATIENT SLIP
                 </Typography>
               </Box>
-              <Box sx={{ px: 0.6, py: 0.55 }}>
-                <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.25 }}>
+              <Box sx={{ px: 0.75, py: 0.75 }}>
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.25 }}>
                   {order.receipt_number || 'RCP-2026-0001'}
                 </Typography>
-                <Typography sx={{ fontSize: '0.62rem', color: '#475569', lineHeight: 1.25 }}>
+                <Typography sx={{ fontSize: '0.72rem', color: '#475569', lineHeight: 1.3 }}>
                   {order.order_id || 'ORD-2026-0001'}
                 </Typography>
-                <Typography sx={{ fontSize: '0.66rem', fontWeight: 800, color: statusColor, mt: 0.25 }}>
+                <Typography sx={{ fontSize: '0.76rem', fontWeight: 800, color: statusColor, mt: 0.3 }}>
                   {paymentStatus.toUpperCase()}
                 </Typography>
               </Box>
@@ -217,9 +212,9 @@ export default function PrintableReceipt({
               bgcolor: '#f1f5f9',
               border: '1px solid #cbd5e1',
               borderLeft: '4px solid #0b5574',
-              px: 1.4,
-              py: 0.65,
-              mb: 1.8,
+              px: 1.75,
+              py: 0.85,
+              mb: 2.2,
               display: 'flex',
               flexWrap: 'wrap',
               justifyContent: 'space-between',
@@ -227,13 +222,13 @@ export default function PrintableReceipt({
               gap: 1,
             }}
           >
-            <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em' }}>
+            <Typography sx={{ fontSize: '0.86rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em' }}>
               OFFICIAL PATIENT REGISTRATION SLIP
             </Typography>
-            <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#0f172a' }}>
+            <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>
               {copyLabel}
             </Typography>
-            <Typography sx={{ fontSize: '0.7rem', color: '#475569' }}>
+            <Typography sx={{ fontSize: '0.8rem', color: '#475569' }}>
               Order Date: {formatSlipDateTime(order.created_at)}
             </Typography>
           </Box>
@@ -242,19 +237,19 @@ export default function PrintableReceipt({
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: '1.55fr 1fr' },
-              gap: 1.5,
-              mb: 2,
+              gridTemplateColumns: { xs: '1fr', sm: '1.52fr 1fr' },
+              gap: 1.75,
+              mb: 2.5,
             }}
           >
             {/* Left Card: Patient Information */}
             <Box sx={{ border: '1px solid #cbd5e1', bgcolor: '#ffffff' }}>
-              <Box sx={{ bgcolor: '#07364a', color: '#ffffff', px: 1.2, py: 0.55 }}>
-                <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.05em' }}>
+              <Box sx={{ bgcolor: '#07364a', color: '#ffffff', px: 1.5, py: 0.7 }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, letterSpacing: '0.05em' }}>
                   PATIENT INFORMATION
                 </Typography>
               </Box>
-              <Box sx={{ px: 1.2, py: 0.8 }}>
+              <Box sx={{ px: 1.5, py: 1 }}>
                 {[
                   ['Patient ID', order.patient_id || '—', true, '#0b5574'],
                   ['Patient Name', String(order.patient_name || '—').toUpperCase(), true, '#0f172a'],
@@ -269,11 +264,11 @@ export default function PrintableReceipt({
                     key={lbl}
                     sx={{
                       display: 'grid',
-                      gridTemplateColumns: '116px 1fr',
+                      gridTemplateColumns: '132px 1fr',
                       gap: 0.75,
-                      py: 0.42,
+                      py: 0.58,
                       borderTop: idx > 0 ? '1px solid #eef2f6' : 'none',
-                      fontSize: '0.75rem',
+                      fontSize: '0.86rem',
                     }}
                   >
                     <Box sx={{ color: '#475569' }}>{lbl}:</Box>
@@ -285,12 +280,12 @@ export default function PrintableReceipt({
 
             {/* Right Card: Order & Visit Details */}
             <Box sx={{ border: '1px solid #cbd5e1', bgcolor: '#f8fafc' }}>
-              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', px: 1.2, py: 0.55 }}>
-                <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.05em' }}>
+              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', px: 1.5, py: 0.7 }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, letterSpacing: '0.05em' }}>
                   ORDER &amp; VISIT DETAILS
                 </Typography>
               </Box>
-              <Box sx={{ px: 1.2, py: 0.8 }}>
+              <Box sx={{ px: 1.5, py: 1 }}>
                 {[
                   ['Receipt #', order.receipt_number || '—', true, '#0f172a'],
                   ['Order ID', order.order_id || '—', true, '#0f172a'],
@@ -307,9 +302,9 @@ export default function PrintableReceipt({
                       display: 'flex',
                       justifyContent: 'space-between',
                       gap: 1,
-                      py: 0.42,
+                      py: 0.58,
                       borderTop: idx > 0 ? '1px solid #e8edf3' : 'none',
-                      fontSize: '0.74rem',
+                      fontSize: '0.84rem',
                       whiteSpace: 'nowrap',
                     }}
                   >
@@ -324,8 +319,8 @@ export default function PrintableReceipt({
           </Box>
 
           {/* 4. Order Details — Bordered Diagnostic Scans Table */}
-          <Box sx={{ mb: 2 }}>
-            <Typography sx={{ fontSize: '0.76rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em', mb: 0.6 }}>
+          <Box sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: '0.88rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em', mb: 0.75 }}>
               ORDER DETAILS — DIAGNOSTIC SCANS
             </Typography>
             <Box sx={{ border: '1px solid #cbd5e1' }}>
@@ -334,11 +329,11 @@ export default function PrintableReceipt({
                   bgcolor: '#07364a',
                   color: '#ffffff',
                   display: 'grid',
-                  gridTemplateColumns: '28px 74px 104px 1fr 82px',
+                  gridTemplateColumns: '32px 84px 118px 1fr 96px',
                   gap: 0.75,
-                  px: 1.1,
-                  py: 0.65,
-                  fontSize: '0.73rem',
+                  px: 1.4,
+                  py: 0.85,
+                  fontSize: '0.83rem',
                   fontWeight: 700,
                 }}
               >
@@ -355,11 +350,11 @@ export default function PrintableReceipt({
                     bgcolor: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
                     borderTop: '1px solid #cbd5e1',
                     display: 'grid',
-                    gridTemplateColumns: '28px 74px 104px 1fr 82px',
+                    gridTemplateColumns: '32px 84px 118px 1fr 96px',
                     gap: 0.75,
-                    px: 1.1,
-                    py: 0.75,
-                    fontSize: '0.75rem',
+                    px: 1.4,
+                    py: 1,
+                    fontSize: '0.86rem',
                     alignItems: 'center',
                   }}
                 >
@@ -378,26 +373,26 @@ export default function PrintableReceipt({
             sx={{
               display: 'grid',
               gridTemplateColumns: { xs: '1fr', sm: '1.25fr 1fr' },
-              gap: 1.5,
-              mb: 1.8,
+              gap: 1.75,
+              mb: 2,
             }}
           >
             {/* Clinical History Box */}
             <Box sx={{ border: '1px solid #cbd5e1', bgcolor: '#ffffff', display: 'flex', flexDirection: 'column' }}>
-              <Box sx={{ bgcolor: '#f1f5f9', borderBottom: '1px solid #cbd5e1', borderLeft: '3px solid #0d9488', px: 1.2, py: 0.55 }}>
-                <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em' }}>
+              <Box sx={{ bgcolor: '#f1f5f9', borderBottom: '1px solid #cbd5e1', borderLeft: '3.5px solid #0d9488', px: 1.5, py: 0.7 }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, color: '#07364a', letterSpacing: '0.04em' }}>
                   CLINICAL HISTORY / INDICATION
                 </Typography>
               </Box>
               <Typography
                 sx={{
-                  p: 1.2,
-                  fontSize: '0.75rem',
+                  p: 1.5,
+                  fontSize: '0.86rem',
                   color: '#1e293b',
                   whiteSpace: 'pre-wrap',
-                  lineHeight: 1.5,
+                  lineHeight: 1.6,
                   flex: 1,
-                  minHeight: 74,
+                  minHeight: 105,
                 }}
               >
                 {String(order.clinical_history || '').trim() || 'No clinical history recorded.'}
@@ -405,28 +400,28 @@ export default function PrintableReceipt({
             </Box>
 
             {/* Payment Summary Box */}
-            <Box sx={{ border: '1px solid #0b5574', bgcolor: '#f8fafc' }}>
-              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', px: 1.2, py: 0.55 }}>
-                <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.05em' }}>
+            <Box sx={{ border: '1.5px solid #0b5574', bgcolor: '#f8fafc' }}>
+              <Box sx={{ bgcolor: '#0b5574', color: '#ffffff', px: 1.5, py: 0.7 }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, letterSpacing: '0.05em' }}>
                   PAYMENT SUMMARY
                 </Typography>
               </Box>
-              <Stack spacing={0} sx={{ fontSize: '0.75rem', py: 0.5 }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.2, py: 0.55 }}>
+              <Stack spacing={0} sx={{ fontSize: '0.86rem', py: 0.65 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.5, py: 0.7 }}>
                   <Box>Total Amount</Box>
                   <Box>{formatPkrAmount(totalAmount)} PKR</Box>
                 </Box>
                 {discountAmount > 0 && (
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.2, py: 0.55, color: '#b45309' }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.5, py: 0.7, color: '#b45309' }}>
                     <Box>Discount{order.discount_reason ? ` (${order.discount_reason})` : ''}</Box>
                     <Box>- {formatPkrAmount(discountAmount)} PKR</Box>
                   </Box>
                 )}
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.2, py: 0.6, bgcolor: '#e2eef4', fontWeight: 800, color: '#07364a' }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.5, py: 0.8, bgcolor: '#e2eef4', fontWeight: 800, color: '#07364a', fontSize: '0.92rem' }}>
                   <Box>Total Payable</Box>
                   <Box>{formatPkrAmount(totalPayable)} PKR</Box>
                 </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.2, py: 0.55, fontWeight: 700, color: '#15803d' }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.5, py: 0.7, fontWeight: 700, color: '#15803d' }}>
                   <Box>Amount Paid ({order.payment_method || 'Cash'})</Box>
                   <Box>{formatPkrAmount(amountPaid)} PKR</Box>
                 </Box>
@@ -434,8 +429,8 @@ export default function PrintableReceipt({
                   sx={{
                     display: 'flex',
                     justifyContent: 'space-between',
-                    px: 1.2,
-                    py: 0.55,
+                    px: 1.5,
+                    py: 0.7,
                     fontWeight: balanceDue > 0 ? 700 : 500,
                     color: balanceDue > 0 ? '#b91c1c' : '#475569',
                   }}
@@ -446,42 +441,28 @@ export default function PrintableReceipt({
               </Stack>
             </Box>
           </Box>
+        </Box>
+      </Box>
 
-          {/* 6. Patient Notice Banner + Online Report QR Code Box */}
+      {/* Bottom Signatures + Centered QR Code + Pinned Operator Footer */}
+      <Box>
+        <Box sx={{ px: { xs: 2, sm: 3.2 }, pb: 2 }}>
+          {/* Signature Row with Centered Scan-for-Report QR Code */}
           <Box
             sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: qrDataUrl ? '1fr 124px' : '1fr' },
-              gap: 1.4,
-              mb: 2.4,
-              alignItems: 'stretch',
+              display: 'flex',
+              flexDirection: { xs: 'column', sm: 'row' },
+              justifyContent: 'space-between',
+              alignItems: { xs: 'center', sm: 'flex-end' },
+              gap: 2.5,
+              mb: 2.2,
+              pt: 1.5,
             }}
           >
-            <Box
-              sx={{
-                bgcolor: '#f0f9ff',
-                border: '1px solid #bae6fd',
-                borderLeft: '4px solid #0b5574',
-                px: 1.3,
-                py: 0.9,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-              }}
-            >
-              <Typography sx={{ fontSize: '0.74rem', color: '#07364a', fontWeight: 500, mb: qrDataUrl ? 0.65 : 0 }}>
-                {footerNote}
-              </Typography>
-              {qrDataUrl && (
-                <Box>
-                  <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#0b5574', letterSpacing: '0.03em' }}>
-                    ONLINE DIGITAL REPORT ACCESS:
-                  </Typography>
-                  <Typography sx={{ fontSize: '0.68rem', color: '#475569', lineHeight: 1.4 }}>
-                    Scan the QR code with your mobile camera to check report status or view &amp; download your finalized CT scan report online.
-                  </Typography>
-                </Box>
-              )}
+            <Box sx={{ width: 215, textAlign: 'center' }}>
+              <Box sx={{ borderTop: '1px solid #64748b', pt: 0.6 }}>
+                <Typography sx={{ fontSize: '0.76rem', color: '#475569' }}>Patient / Attendant Signature</Typography>
+              </Box>
             </Box>
 
             {qrDataUrl && (
@@ -493,19 +474,18 @@ export default function PrintableReceipt({
                 title={`Open online report status for ${order.receipt_number || order.order_id}`}
                 sx={{
                   textDecoration: 'none',
-                  border: '1px solid #0b5574',
+                  border: '1.5px solid #0b5574',
                   bgcolor: '#ffffff',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  width: { xs: 124, sm: '100%' },
-                  mx: { xs: 'auto', sm: 0 },
+                  width: 122,
+                  flexShrink: 0,
                   '&:hover': { boxShadow: '0 2px 8px rgba(11, 85, 116, 0.2)' },
                 }}
               >
                 <Box sx={{ width: '100%', bgcolor: '#0b5574', color: '#ffffff', py: 0.25, textAlign: 'center' }}>
-                  <Typography sx={{ fontSize: '0.58rem', fontWeight: 800, letterSpacing: '0.05em' }}>
+                  <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: '0.05em' }}>
                     SCAN FOR REPORT
                   </Typography>
                 </Box>
@@ -513,30 +493,17 @@ export default function PrintableReceipt({
                   component="img"
                   src={qrDataUrl}
                   alt="Scan for online radiology report"
-                  sx={{ width: 84, height: 84, p: 0.4, display: 'block' }}
+                  sx={{ width: 88, height: 88, p: 0.4, display: 'block' }}
                 />
-                <Typography sx={{ fontSize: '0.6rem', fontWeight: 700, color: '#07364a', pb: 0.35 }}>
+                <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#07364a', pb: 0.35 }}>
                   {order.receipt_number || order.order_id || ''}
                 </Typography>
               </Box>
             )}
-          </Box>
-        </Box>
-      </Box>
 
-      {/* Bottom Signatures + Pinned Operator Footer */}
-      <Box>
-        <Box sx={{ px: { xs: 1.8, sm: 2.6 }, pb: 1.6 }}>
-          {/* Signature Row */}
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 3, mb: 2, pt: 1 }}>
-            <Box sx={{ width: 190, textAlign: 'center' }}>
-              <Box sx={{ borderTop: '1px solid #64748b', pt: 0.5 }}>
-                <Typography sx={{ fontSize: '0.68rem', color: '#475569' }}>Patient / Attendant Signature</Typography>
-              </Box>
-            </Box>
-            <Box sx={{ width: 210, textAlign: 'center' }}>
-              <Box sx={{ borderTop: '1px solid #64748b', pt: 0.5 }}>
-                <Typography sx={{ fontSize: '0.68rem', color: '#475569' }}>Reception / Cashier Signature &amp; Stamp</Typography>
+            <Box sx={{ width: 225, textAlign: 'center' }}>
+              <Box sx={{ borderTop: '1px solid #64748b', pt: 0.6 }}>
+                <Typography sx={{ fontSize: '0.76rem', color: '#475569' }}>Reception / Cashier Signature &amp; Stamp</Typography>
               </Box>
             </Box>
           </Box>
@@ -546,31 +513,31 @@ export default function PrintableReceipt({
             sx={{
               bgcolor: '#f8fafc',
               border: '1px solid #cbd5e1',
-              borderTop: '2.5px solid #0b5574',
-              px: 1.2,
-              py: 0.85,
-              fontSize: '0.71rem',
+              borderTop: '3px solid #0b5574',
+              px: 1.5,
+              py: 1,
+              fontSize: '0.8rem',
               color: '#0f172a',
             }}
           >
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1.2fr 1fr' }, gap: 0.5, mb: 0.4 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1.2fr 1fr' }, gap: 0.6, mb: 0.45 }}>
               <Box><Box component="span" sx={{ color: '#475569' }}>Employee ID: </Box><strong>{empId}</strong></Box>
               <Box><Box component="span" sx={{ color: '#475569' }}>Employee Name: </Box><strong>{empName}</strong></Box>
               <Box><Box component="span" sx={{ color: '#475569' }}>Designation: </Box><strong>{designation}</strong></Box>
             </Box>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1.2fr 1fr' }, gap: 0.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1.2fr 1fr' }, gap: 0.6 }}>
               <Box><Box component="span" sx={{ color: '#475569' }}>Work Order By: </Box><strong>{empName}</strong></Box>
               <Box><Box component="span" sx={{ color: '#475569' }}>Printed By: </Box><strong>{printedBy}</strong></Box>
               <Box><Box component="span" sx={{ color: '#475569' }}>Advised By: </Box><strong>{advisedBy}</strong></Box>
             </Box>
           </Box>
 
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.7, fontSize: '0.66rem', color: '#64748b' }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.85, fontSize: '0.73rem', color: '#64748b' }}>
             <Box>{hospitalName}</Box>
             <Box>A4 Official Patient Slip</Box>
           </Box>
         </Box>
-        <Box sx={{ height: 5, bgcolor: '#0b5574' }} />
+        <Box sx={{ height: 6, bgcolor: '#0b5574' }} />
       </Box>
     </Box>
   );
