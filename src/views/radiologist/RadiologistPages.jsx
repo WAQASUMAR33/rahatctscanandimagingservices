@@ -903,6 +903,7 @@ export function DicomViewerPage() {
   const [selectedId, setSelectedId] = useState(searchParams.get('studyId') || '');
   const [studyDetail, setStudyDetail] = useState(null);
   const [loadingStudy, setLoadingStudy] = useState(false);
+  const [studyLoadError, setStudyLoadError] = useState('');
   const [splitReporting, setSplitReporting] = useState(searchParams.get('split') === '1');
   const [customTemplates, setCustomTemplates] = useState([]);
   const [templatesDialogOpen, setTemplatesDialogOpen] = useState(false);
@@ -934,10 +935,17 @@ export function DicomViewerPage() {
     if (!selectedId) return;
     let active = true;
     setLoadingStudy(true);
+    setStudyLoadError('');
     api
       .get(`/dicom/studies/${selectedId}`)
       .then((res) => {
         if (active) setStudyDetail(res.data);
+      })
+      .catch((err) => {
+        if (active) {
+          setStudyDetail(null);
+          setStudyLoadError(err.response?.data?.message || 'Failed to load CT study slices.');
+        }
       })
       .finally(() => {
         if (active) setLoadingStudy(false);
@@ -952,6 +960,11 @@ export function DicomViewerPage() {
 
   return (
     <Box>
+      {studyLoadError && (
+        <Alert severity="error" sx={{ mb: 1.5, borderRadius: 0 }}>
+          {studyLoadError}
+        </Alert>
+      )}
       <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, lg: showSplit ? 7 : 12 }}>
           <RadiantDicomViewer
@@ -968,7 +981,7 @@ export function DicomViewerPage() {
                   options={studies.map((s) => ({
                     value: String(s.id),
                     label: `${s.patient_name || s.patient_name_dicom || 'Unmatched'} — ${s.test_title_snapshot || s.study_description || 'CT Study'}`,
-                    sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'} · ${s.file_count || 0} files`,
+                    sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'} · ${s.instance_count || s.file_count || 0} files`,
                   }))}
                   sx={{
                     '& .MuiOutlinedInput-root': {
