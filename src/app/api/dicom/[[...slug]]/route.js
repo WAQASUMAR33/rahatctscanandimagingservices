@@ -680,7 +680,7 @@ export async function POST(request, context) {
       const uploadUrl = buildHostingerSignedUrl(
         'upload.php',
         { action: 'upload', folder: folderRel },
-        1800
+        7200
       );
 
       return NextResponse.json({
@@ -689,7 +689,7 @@ export async function POST(request, context) {
         storageDate,
         folderRel,
         uploadUrl,
-        expiresInSeconds: 1800,
+        expiresInSeconds: 7200,
       });
     } catch (err) {
       console.error('[DICOM Bridge] Upload token error:', err);
@@ -836,13 +836,15 @@ export async function POST(request, context) {
       );
 
       const studyDbId = studyRes.insertId;
-      for (let i = 0; i < files.length; i += 1) {
-        const f = files[i];
-        await pool.query(
-          `INSERT INTO dicom_study_files
-            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
+      const CHUNK_SIZE = 250;
+      for (let start = 0; start < files.length; start += CHUNK_SIZE) {
+        const chunk = files.slice(start, start + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+        const values = [];
+        for (let offset = 0; offset < chunk.length; offset += 1) {
+          const i = start + offset;
+          const f = chunk[offset];
+          values.push(
             studyDbId,
             String(f.file_name || `slice_${i + 1}.dcm`),
             String(f.original_name || f.file_name || `slice_${i + 1}.dcm`),
@@ -850,8 +852,14 @@ export async function POST(request, context) {
             String(f.mime_type || 'application/octet-stream'),
             Number(f.file_size || 0),
             String(f.sop_instance_uid || `${finalStudyUid}.${i + 1}`).slice(0, 128),
-            Number(f.slice_number || i + 1),
-          ]
+            Number(f.slice_number || i + 1)
+          );
+        }
+        await pool.query(
+          `INSERT INTO dicom_study_files
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+           VALUES ${placeholders}`,
+          values
         );
       }
 
@@ -1077,13 +1085,15 @@ export async function POST(request, context) {
       );
 
       const studyDbId = studyRes.insertId;
-      for (let i = 0; i < files.length; i += 1) {
-        const f = files[i];
-        await pool.query(
-          `INSERT INTO dicom_study_files
-            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
+      const CHUNK_SIZE = 250;
+      for (let start = 0; start < files.length; start += CHUNK_SIZE) {
+        const chunk = files.slice(start, start + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+        const values = [];
+        for (let offset = 0; offset < chunk.length; offset += 1) {
+          const i = start + offset;
+          const f = chunk[offset];
+          values.push(
             studyDbId,
             String(f.file_name || `slice_${i + 1}.dcm`),
             String(f.original_name || f.file_name || `slice_${i + 1}.dcm`),
@@ -1091,8 +1101,14 @@ export async function POST(request, context) {
             String(f.mime_type || 'application/octet-stream'),
             Number(f.file_size || 0),
             `${studyUid}.${i + 1}`,
-            i + 1,
-          ]
+            i + 1
+          );
+        }
+        await pool.query(
+          `INSERT INTO dicom_study_files
+            (study_db_id, file_name, original_name, file_path, mime_type, file_size, sop_instance_uid, slice_number)
+           VALUES ${placeholders}`,
+          values
         );
       }
 

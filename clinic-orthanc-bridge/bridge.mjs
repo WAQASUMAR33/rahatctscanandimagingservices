@@ -255,6 +255,11 @@ async function syncSingleStudy(orthancStudyId, syncedSet) {
     }
     uploadedBytesTotal += batchBytes;
     pendingBatch = [];
+    const pct = expectedTotalFiles > 0 ? Math.min(100, Math.round((uploadedFiles.length / expectedTotalFiles) * 100)) : 0;
+    const mb = (uploadedBytesTotal / (1024 * 1024)).toFixed(1);
+    console.log(
+      `[Bridge] Progress (${patientTags.PatientName || 'Study'}): ${uploadedFiles.length} / ${expectedTotalFiles} files (${pct}%) — ${mb} MB uploaded`
+    );
     await reportProgress('Uploading', uploadedFiles.length);
   };
 
