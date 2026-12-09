@@ -77,7 +77,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const marginX = 12;
   const rightX = pageW - marginX; // 198 mm
   const contentW = rightX - marginX; // 186 mm
-  const maxContentY = 262; // reserve bottom space for electronic signature + page counter
+  const maxContentY = 252; // reserve bottom space for electronic signature, clinical note & page counter
 
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const tagline = (branding.tagline || '').trim();
@@ -424,28 +424,32 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   }
 
   // =========================================================================
-  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, LEGAL NOTICE & PAGE NUMBER ON EVERY PAGE
+  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, CLINICAL NOTE & PAGE NUMBER ON EVERY PAGE
   // =========================================================================
   const totalPages = doc.getNumberOfPages();
   const radiologistName = report.radiologist_name || 'Consultant Radiologist';
   const qual = report.radiologist_department ? ` (${report.radiologist_department})` : '';
   const signLine = `Electronically Signed and Verified by Consultant, RADIOLOGIST ${radiologistName}${qual}`;
+  const clinicalNoteBody =
+    'Findings are based on the current examination and are subject to its inherent limitations. Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated. This report is intended for treatment purposes only and is not valid for medico-legal purposes.';
 
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
-    const sigTopY = pageH - 29;
+    const sigTopY = pageH - 38;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.45);
     doc.line(marginX, sigTopY, rightX, sigTopY);
 
-    doc.setFont('helvetica', 'normal');
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.4);
     doc.setTextColor(0, 0, 0);
     doc.text(signLine, marginX, sigTopY + 5);
 
-    doc.setFontSize(8.2);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
     doc.setTextColor(30, 41, 59);
-    doc.text('Note: This Report is not Valid for Court', marginX, sigTopY + 10.5);
+    const noteLines = doc.splitTextToSize(`Clinical Note: ${clinicalNoteBody}`, contentW);
+    doc.text(noteLines, marginX, sigTopY + 10.2);
 
     // Bottom horizontal line + centered page number ("1 of 1")
     const bottomRuleY = pageH - 12;
