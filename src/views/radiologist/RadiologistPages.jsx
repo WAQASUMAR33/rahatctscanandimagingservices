@@ -8,17 +8,9 @@ import {
   Button,
   Card,
   CardContent,
-  Divider,
-  FormControl,
-  FormControlLabel,
   Grid2 as Grid,
-  InputLabel,
-  MenuItem,
-  Select,
-  Slider,
   Snackbar,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
@@ -45,6 +37,7 @@ import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import RichTextEditor from '@/components/RichTextEditor';
+import RadiantDicomViewer from '@/components/RadiantDicomViewer';
 import { CT_FINDINGS_TEMPLATES, stripHtmlToText } from '@/lib/utils/richText';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
@@ -332,11 +325,7 @@ export function DicomViewerPage() {
   const [studies, setStudies] = useState([]);
   const [selectedId, setSelectedId] = useState(searchParams.get('studyId') || '');
   const [studyDetail, setStudyDetail] = useState(null);
-  const [sliceIndex, setSliceIndex] = useState(0);
-  const [brightness, setBrightness] = useState(100);
-  const [contrast, setContrast] = useState(110);
-  const [zoom, setZoom] = useState(100);
-  const [invert, setInvert] = useState(false);
+  const [loadingStudy, setLoadingStudy] = useState(false);
 
   useEffect(() => {
     api.get('/dicom/studies').then((res) => {
@@ -348,102 +337,68 @@ export function DicomViewerPage() {
 
   useEffect(() => {
     if (!selectedId) return;
-    api.get(`/dicom/studies/${selectedId}`).then((res) => {
-      setStudyDetail(res.data);
-      setSliceIndex(0);
-    });
+    let active = true;
+    setLoadingStudy(true);
+    api
+      .get(`/dicom/studies/${selectedId}`)
+      .then((res) => {
+        if (active) setStudyDetail(res.data);
+      })
+      .finally(() => {
+        if (active) setLoadingStudy(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [selectedId]);
-
-  const allFiles = studyDetail?.files || [];
-  const imageFiles = allFiles.filter((f) => (f.mime_type || '').startsWith('image/'));
-  const files = imageFiles.length > 0 ? imageFiles : allFiles;
-  const currentFile = files[sliceIndex] || null;
-  const isImage = currentFile && (currentFile.mime_type || '').startsWith('image/');
-  const currentFileUrl = currentFile ? (currentFile.signed_url || getAuthFileUrl(`/dicom/files/${currentFile.id}`)) : '';
 
   return (
     <Box>
-      <PageHeader
-        title="Hitachi CT DICOM & Image Viewer"
-        subtitle="Interactive window/level brightness-contrast, zoom, grayscale inversion, and slice inspection"
-        actions={
-          studyDetail?.study?.order_db_id && (
-            <Button variant="contained" startIcon={<EditNoteIcon />} onClick={() => router.push(`/radiologist/report-editor?orderId=${studyDetail.study.order_db_id}`)}>
-              Open in Report Editor
-            </Button>
-          )
-        }
-      />
-
-      <Grid container spacing={2.5}>
-        <Grid size={{ xs: 12, md: 3 }}>
-          <Card><CardContent>
+      <RadiantDicomViewer
+        studyDetail={studyDetail}
+        loading={loadingStudy}
+        headerLeft={
+          <Box sx={{ minWidth: { xs: 240, sm: 340, md: 420 }, maxWidth: 520, flex: 1 }}>
             <SearchableSelect
-              label="Select Imaging Study"
-              placeholder="Filter by patient or test..."
+              size="small"
+              placeholder="Search study by patient, ID, order, or CT test..."
               value={selectedId}
               onChange={(val) => setSelectedId(String(val))}
               options={studies.map((s) => ({
                 value: String(s.id),
-                label: `${s.patient_name || s.patient_name_dicom || 'Unmatched'} — ${s.test_title_snapshot || s.study_description}`,
-                sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'}`,
+                label: `${s.patient_name || s.patient_name_dicom || 'Unmatched'} — ${s.test_title_snapshot || s.study_description || 'CT Study'}`,
+                sublabel: `${s.patient_id || s.patient_id_dicom || '—'} · ${s.order_id || 'Unlinked'} · ${s.file_count || 0} files`,
               }))}
-              sx={{ mb: 2.5 }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  bgcolor: '#0f172a',
+                  color: '#f8fafc',
+                  fontSize: '0.82rem',
+                  borderRadius: 0,
+                  '& fieldset': { borderColor: '#334155' },
+                  '&:hover fieldset': { borderColor: '#38bdf8' },
+                  '&.Mui-focused fieldset': { borderColor: '#38bdf8' },
+                },
+                '& .MuiSvgIcon-root': { color: '#94a3b8' },
+                '& input::placeholder': { color: '#94a3b8', opacity: 1 },
+              }}
             />
-            <Typography variant="caption">Brightness ({brightness}%)</Typography>
-            <Slider size="small" min={30} max={200} value={brightness} onChange={(_, v) => setBrightness(v)} />
-            <Typography variant="caption">Contrast ({contrast}%)</Typography>
-            <Slider size="small" min={30} max={250} value={contrast} onChange={(_, v) => setContrast(v)} />
-            <Typography variant="caption">Zoom ({zoom}%)</Typography>
-            <Slider size="small" min={50} max={220} value={zoom} onChange={(_, v) => setZoom(v)} />
-            <FormControlLabel control={<Switch checked={invert} onChange={(e) => setInvert(e.target.checked)} />} label="Invert Grayscale" />
-            <Button size="small" fullWidth variant="outlined" sx={{ mt: 1 }} onClick={() => { setBrightness(100); setContrast(110); setZoom(100); setInvert(false); }}>Reset Window/Level</Button>
-            {studyDetail?.study && (
-              <>
-                <Divider sx={{ my: 2 }} />
-                <Typography variant="body2"><strong>Patient:</strong> {studyDetail.study.patient_name || studyDetail.study.patient_name_dicom}</Typography>
-                <Typography variant="caption" display="block">Order: {studyDetail.study.order_id || 'Unmatched'}</Typography>
-                <Typography variant="caption" display="block">Scanner: {studyDetail.study.manufacturer} ({studyDetail.study.machine_model})</Typography>
-              </>
-            )}
-          </CardContent></Card>
-        </Grid>
-
-        <Grid size={{ xs: 12, md: 9 }}>
-          <Card sx={{ bgcolor: '#020617', color: '#e2e8f0' }}><CardContent>
-            <Box sx={{ height: { xs: 280, sm: 380, md: 480 }, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 0, bgcolor: '#000' }}>
-              {studyDetail?.study?.storage_status === 'Purged' ? (
-                <Box sx={{ textAlign: 'center', p: 4, maxWidth: 460 }}>
-                  <Typography variant="h6" color="#fbbf24" gutterBottom>CT Images Purged (15-Day Retention Policy)</Typography>
-                  <Typography variant="body2" color="#cbd5e1">
-                    Image files for this study were automatically removed after the 15-day backup window to free storage for new scans.
-                    The patient record and finalized radiology report remain permanently available.
-                  </Typography>
-                </Box>
-              ) : currentFile ? (
-                isImage ? (
-                  <Box component="img" src={currentFileUrl} alt={currentFile.original_name} sx={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${zoom / 100})`, filter: `brightness(${brightness}%) contrast(${contrast}%) ${invert ? 'invert(1)' : ''}` }} />
-                ) : (
-                  <Box sx={{ textAlign: 'center', p: 4 }}>
-                    <Typography variant="h6" color="#38bdf8" gutterBottom>Raw DICOM File (.dcm) Loaded</Typography>
-                    <Typography variant="body2" color="#94a3b8" sx={{ mb: 2 }}>{currentFile.original_name} ({formatBytes(currentFile.file_size)})</Typography>
-                    <Button variant="contained" startIcon={<DownloadIcon />} href={currentFileUrl}>Download DICOM Slice</Button>
-                  </Box>
-                )
-              ) : <Typography color="#94a3b8">No imaging study slices selected.</Typography>}
-            </Box>
-            {files.length > 0 && (
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2 }}>
-                <Typography variant="caption" color="#cbd5e1">Slice {sliceIndex + 1} of {files.length} — {currentFile?.original_name}</Typography>
-                <Stack direction="row" spacing={1}>
-                  <Button size="small" variant="outlined" disabled={sliceIndex === 0} onClick={() => setSliceIndex((i) => Math.max(0, i - 1))}>Prev</Button>
-                  <Button size="small" variant="outlined" disabled={sliceIndex >= files.length - 1} onClick={() => setSliceIndex((i) => Math.min(files.length - 1, i + 1))}>Next</Button>
-                </Stack>
-              </Stack>
-            )}
-          </CardContent></Card>
-        </Grid>
-      </Grid>
+          </Box>
+        }
+        headerRight={
+          studyDetail?.study?.order_db_id ? (
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<EditNoteIcon sx={{ fontSize: 17 }} />}
+              onClick={() => router.push(`/radiologist/report-editor?orderId=${studyDetail.study.order_db_id}`)}
+              sx={{ borderRadius: 0, fontSize: '0.76rem', fontWeight: 700 }}
+            >
+              Open in Report Editor
+            </Button>
+          ) : null
+        }
+      />
     </Box>
   );
 }
