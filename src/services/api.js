@@ -23,7 +23,8 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const code = error.response?.data?.code;
     if (typeof window !== 'undefined' && (status === 401 || code === 'ACCOUNT_INACTIVE')) {
-      if (!window.location.pathname.includes('/login')) {
+      const p = window.location.pathname || '';
+      if (!p.includes('/login') && !p.startsWith('/report/')) {
         localStorage.removeItem('rcsc_token');
         localStorage.removeItem('rcsc_user');
         window.location.href = '/login';

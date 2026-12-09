@@ -1,5 +1,7 @@
 'use client';
 
+import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
+
 /**
  * Executive A4 Vector PDF Report Generator for Official Patient CT Scan Slip.
  * Produces a crisp 210 × 297 mm A4 PDF document using live Admin Branding settings,
@@ -128,7 +130,11 @@ export async function generatePatientSlipPdfDoc({
   const paymentStatus = String(order.payment_status || 'Paid');
   const statusRgb = getPaymentStatusRgb(paymentStatus);
 
-  const logo = await loadLogoAsPng(branding.logo_url);
+  const qrUrl = buildPublicReportUrl(order);
+  const [logo, qrDataUrl] = await Promise.all([
+    loadLogoAsPng(branding.logo_url),
+    qrUrl ? generateQrDataUrl(qrUrl, 260) : Promise.resolve(null),
+  ]);
 
   // =========================================================================
   // 0. TOP EXECUTIVE COLOR ACCENT BAR
@@ -538,23 +544,77 @@ export async function generatePatientSlipPdfDoc({
   y += lowerCardH + 6;
 
   // =========================================================================
-  // 6. IMPORTANT PATIENT NOTICE BANNER
+  // 6. IMPORTANT PATIENT NOTICE BANNER + ONLINE REPORT QR VERIFICATION BOX
   // =========================================================================
+  const qrCardW = 36;
+  const noticeGap = 4;
+  const noticeW = qrDataUrl ? contentW - qrCardW - noticeGap : contentW; // 146 mm when QR present
+  const qrBoxH = 34;
+
   const notePrefixed = /^note\s*:/i.test(footerNote) ? footerNote : `Note: ${footerNote}`;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  const noteLines = doc.splitTextToSize(notePrefixed, contentW - 10);
-  const noteBoxH = Math.max(10, noteLines.length * 4.4 + 4.5);
+  doc.setFontSize(8.1);
+  const noteLines = doc.splitTextToSize(notePrefixed, noticeW - 10);
+  const qrHintText =
+    'Scan the QR code with your mobile camera to check report status or view & download your finalized CT scan report online.';
+  const qrHintLines = doc.splitTextToSize(qrHintText, noticeW - 10);
+
+  const noteBoxH = qrDataUrl
+    ? Math.max(qrBoxH, noteLines.length * 4.2 + qrHintLines.length * 4.0 + 11)
+    : Math.max(10, noteLines.length * 4.4 + 4.5);
 
   doc.setFillColor(...NOTE_BG);
   doc.setDrawColor(186, 230, 253);
   doc.setLineWidth(0.25);
-  doc.rect(marginX, y, contentW, noteBoxH, 'FD');
+  doc.rect(marginX, y, noticeW, noteBoxH, 'FD');
   doc.setFillColor(...PRIMARY);
   doc.rect(marginX, y, 2.4, noteBoxH, 'F');
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.1);
   doc.setTextColor(...NAVY);
   doc.text(noteLines, marginX + 5.5, y + 5.2);
+
+  if (qrDataUrl) {
+    const hintStartY = y + 5.2 + noteLines.length * 4.2 + 2.4;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.setTextColor(...PRIMARY);
+    doc.text('ONLINE DIGITAL REPORT ACCESS:', marginX + 5.5, hintStartY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(...SLATE);
+    doc.text(qrHintLines, marginX + 5.5, hintStartY + 4.1);
+
+    // Right Framed QR Code Box
+    const qrX = marginX + noticeW + noticeGap;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(...PRIMARY);
+    doc.setLineWidth(0.35);
+    doc.rect(qrX, y, qrCardW, noteBoxH, 'FD');
+
+    doc.setFillColor(...PRIMARY);
+    doc.rect(qrX, y, qrCardW, 5.2, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.setTextColor(255, 255, 255);
+    doc.text('SCAN FOR REPORT', qrX + qrCardW / 2, y + 3.6, { align: 'center' });
+
+    const qrImgSize = Math.min(23.5, noteBoxH - 10.5);
+    const qrImgX = qrX + (qrCardW - qrImgSize) / 2;
+    const qrImgY = y + 6.4;
+    doc.addImage(qrDataUrl, 'PNG', qrImgX, qrImgY, qrImgSize, qrImgSize);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    doc.setTextColor(...NAVY);
+    doc.text(
+      String(order.receipt_number || order.order_id || ''),
+      qrX + qrCardW / 2,
+      y + noteBoxH - 1.7,
+      { align: 'center' }
+    );
+  }
 
   // =========================================================================
   // 7. SIGNATURE & STAMP ROW (Above pinned bottom footer)

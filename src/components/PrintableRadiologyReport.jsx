@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import RichTextDisplay from '@/components/RichTextDisplay';
 import { stripHtmlToText } from '@/lib/utils/richText';
 import { buildReportProcedureTitle, formatReportDate } from '@/lib/pdf/radiologyReportPdf';
+import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
 
 /**
  * Official A4 Radiology Diagnostic Report Preview matching the A4 PDF report 1-to-1.
@@ -33,6 +34,23 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
   const guardianDisplay = report.guardian_name
     ? `${report.guardian_relation ? `${report.guardian_relation} ` : ''}${String(report.guardian_name).trim().toUpperCase()}`
     : '—';
+
+  const qrUrl = buildPublicReportUrl(report);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!qrUrl) {
+      setQrDataUrl('');
+      return undefined;
+    }
+    generateQrDataUrl(qrUrl, 200).then((url) => {
+      if (active && url) setQrDataUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [qrUrl]);
 
   return (
     <Box
@@ -275,32 +293,73 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
         )}
       </Box>
 
-      {/* 8. Pinned Bottom Electronic Signature, Clinical Notes List & Page Counter Footer */}
+      {/* 8. Pinned Bottom Electronic Signature, Clinical Notes List, Verification QR & Page Counter Footer */}
       <Box sx={{ mt: 3 }}>
-        <Box sx={{ borderTop: '1.5px solid #000000', pt: 0.9, pb: 1.3 }}>
-          <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#000000', mb: 0.6 }}>
-            Electronically Signed and Verified by Consultant, RADIOLOGIST {radiologistName}
-            {qual}
-          </Typography>
-          <Typography sx={{ fontSize: '0.73rem', fontWeight: 700, color: '#0f172a', mb: 0.35 }}>
-            Clinical Notes:
-          </Typography>
-          <Box
-            component="ul"
-            sx={{
-              m: 0,
-              pl: 2.2,
-              fontSize: '0.72rem',
-              color: '#1e293b',
-              lineHeight: 1.5,
-              '& li': { mb: 0.25 },
-              '& li:last-child': { mb: 0 },
-            }}
-          >
-            <li>Findings are based on the current examination and are subject to its inherent limitations.</li>
-            <li>Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated.</li>
-            <li>This report is intended for treatment purposes only and is not valid for medico-legal purposes.</li>
+        <Box
+          sx={{
+            borderTop: '1.5px solid #000000',
+            pt: 0.9,
+            pb: 1.3,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 2,
+          }}
+        >
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: '#000000', mb: 0.6 }}>
+              Electronically Signed and Verified by Consultant, RADIOLOGIST {radiologistName}
+              {qual}
+            </Typography>
+            <Typography sx={{ fontSize: '0.73rem', fontWeight: 700, color: '#0f172a', mb: 0.35 }}>
+              Clinical Notes:
+            </Typography>
+            <Box
+              component="ul"
+              sx={{
+                m: 0,
+                pl: 2.2,
+                fontSize: '0.72rem',
+                color: '#1e293b',
+                lineHeight: 1.5,
+                '& li': { mb: 0.25 },
+                '& li:last-child': { mb: 0 },
+              }}
+            >
+              <li>Findings are based on the current examination and are subject to its inherent limitations.</li>
+              <li>Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated.</li>
+              <li>This report is intended for treatment purposes only and is not valid for medico-legal purposes.</li>
+            </Box>
           </Box>
+
+          {qrDataUrl && (
+            <Box
+              component="a"
+              href={qrUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Scan or click to verify official report online"
+              sx={{
+                textDecoration: 'none',
+                border: '1px solid #0b5574',
+                bgcolor: '#ffffff',
+                p: 0.45,
+                textAlign: 'center',
+                flexShrink: 0,
+                width: 82,
+              }}
+            >
+              <Box
+                component="img"
+                src={qrDataUrl}
+                alt="Verify official radiology report"
+                sx={{ width: 70, height: 70, display: 'block', mx: 'auto' }}
+              />
+              <Typography sx={{ fontSize: '0.52rem', fontWeight: 800, color: '#0b5574', letterSpacing: '0.03em', mt: 0.2 }}>
+                SCAN TO VERIFY
+              </Typography>
+            </Box>
+          )}
         </Box>
         <Box sx={{ borderTop: '1.5px solid #000000', pt: 0.5, textAlign: 'center' }}>
           <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: '#000000' }}>

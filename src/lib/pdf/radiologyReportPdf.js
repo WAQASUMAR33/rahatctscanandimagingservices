@@ -1,6 +1,7 @@
 'use client';
 
 import { htmlToPdfBlocks, stripHtmlToText } from '@/lib/utils/richText';
+import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -86,7 +87,11 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const emailWeb = [branding.email, branding.website].filter(Boolean).join('  |  ');
   const regNo = (branding.registration_no || '').trim();
 
-  const logo = await loadLogoAsPng(branding.logo_url);
+  const qrUrl = buildPublicReportUrl(report);
+  const [logo, qrDataUrl] = await Promise.all([
+    loadLogoAsPng(branding.logo_url),
+    qrUrl ? generateQrDataUrl(qrUrl, 220) : Promise.resolve(null),
+  ]);
   const reportTimestamp = formatReportDate(report.finalized_at || report.updated_at || report.created_at);
   const printTimestamp = formatReportDate(new Date());
   const procedureTitle = buildReportProcedureTitle(report);
@@ -443,6 +448,9 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     doc.setLineWidth(0.45);
     doc.line(marginX, sigTopY, rightX, sigTopY);
 
+    const qrBlockW = qrDataUrl ? 26 : 0;
+    const footerTextW = qrDataUrl ? contentW - qrBlockW - 5 : contentW;
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.4);
     doc.setTextColor(0, 0, 0);
@@ -460,9 +468,26 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     let ny = sigTopY + 14.4;
     for (const point of clinicalNotesList) {
       doc.circle(marginX + 2.2, ny - 0.9, 0.55, 'F');
-      const wrapped = doc.splitTextToSize(point, contentW - 5.5);
+      const wrapped = doc.splitTextToSize(point, footerTextW - 5.5);
       doc.text(wrapped, marginX + 4.8, ny);
       ny += wrapped.length * 3.8 + 0.8;
+    }
+
+    // Bottom-right Verification QR Code on every page
+    if (qrDataUrl) {
+      const qrBoxX = rightX - qrBlockW;
+      const qrBoxY = sigTopY + 2;
+      const qrBoxH = 26.5;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(11, 85, 116);
+      doc.setLineWidth(0.3);
+      doc.rect(qrBoxX, qrBoxY, qrBlockW, qrBoxH, 'FD');
+
+      doc.addImage(qrDataUrl, 'PNG', qrBoxX + 2.5, qrBoxY + 1.4, 21, 21);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.6);
+      doc.setTextColor(11, 85, 116);
+      doc.text('SCAN TO VERIFY', qrBoxX + qrBlockW / 2, qrBoxY + qrBoxH - 1.3, { align: 'center' });
     }
 
     // Bottom horizontal line + centered page number ("1 of 1")

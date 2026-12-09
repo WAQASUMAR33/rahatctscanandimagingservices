@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Stack, Typography } from '@mui/material';
+import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
 
 function formatSlipDateTime(dateInput) {
   const d = dateInput ? new Date(dateInput) : new Date();
@@ -87,6 +88,23 @@ export default function PrintableReceipt({
   const guardianDisplay = order.guardian_name
     ? `${order.guardian_relation ? `${order.guardian_relation} ` : ''}${String(order.guardian_name).trim().toUpperCase()}`
     : '—';
+
+  const qrUrl = buildPublicReportUrl(order);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!qrUrl) {
+      setQrDataUrl('');
+      return undefined;
+    }
+    generateQrDataUrl(qrUrl, 220).then((url) => {
+      if (active && url) setQrDataUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [qrUrl]);
 
   return (
     <Box
@@ -429,20 +447,79 @@ export default function PrintableReceipt({
             </Box>
           </Box>
 
-          {/* 6. Patient Notice Banner */}
+          {/* 6. Patient Notice Banner + Online Report QR Code Box */}
           <Box
             sx={{
-              bgcolor: '#f0f9ff',
-              border: '1px solid #bae6fd',
-              borderLeft: '4px solid #0b5574',
-              px: 1.3,
-              py: 0.8,
-              mb: 3,
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', sm: qrDataUrl ? '1fr 124px' : '1fr' },
+              gap: 1.4,
+              mb: 2.4,
+              alignItems: 'stretch',
             }}
           >
-            <Typography sx={{ fontSize: '0.74rem', color: '#07364a', fontWeight: 500 }}>
-              {footerNote}
-            </Typography>
+            <Box
+              sx={{
+                bgcolor: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                borderLeft: '4px solid #0b5574',
+                px: 1.3,
+                py: 0.9,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+              }}
+            >
+              <Typography sx={{ fontSize: '0.74rem', color: '#07364a', fontWeight: 500, mb: qrDataUrl ? 0.65 : 0 }}>
+                {footerNote}
+              </Typography>
+              {qrDataUrl && (
+                <Box>
+                  <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#0b5574', letterSpacing: '0.03em' }}>
+                    ONLINE DIGITAL REPORT ACCESS:
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.68rem', color: '#475569', lineHeight: 1.4 }}>
+                    Scan the QR code with your mobile camera to check report status or view &amp; download your finalized CT scan report online.
+                  </Typography>
+                </Box>
+              )}
+            </Box>
+
+            {qrDataUrl && (
+              <Box
+                component="a"
+                href={qrUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Open online report status for ${order.receipt_number || order.order_id}`}
+                sx={{
+                  textDecoration: 'none',
+                  border: '1px solid #0b5574',
+                  bgcolor: '#ffffff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: { xs: 124, sm: '100%' },
+                  mx: { xs: 'auto', sm: 0 },
+                  '&:hover': { boxShadow: '0 2px 8px rgba(11, 85, 116, 0.2)' },
+                }}
+              >
+                <Box sx={{ width: '100%', bgcolor: '#0b5574', color: '#ffffff', py: 0.25, textAlign: 'center' }}>
+                  <Typography sx={{ fontSize: '0.58rem', fontWeight: 800, letterSpacing: '0.05em' }}>
+                    SCAN FOR REPORT
+                  </Typography>
+                </Box>
+                <Box
+                  component="img"
+                  src={qrDataUrl}
+                  alt="Scan for online radiology report"
+                  sx={{ width: 84, height: 84, p: 0.4, display: 'block' }}
+                />
+                <Typography sx={{ fontSize: '0.6rem', fontWeight: 700, color: '#07364a', pb: 0.35 }}>
+                  {order.receipt_number || order.order_id || ''}
+                </Typography>
+              </Box>
+            )}
           </Box>
         </Box>
       </Box>
