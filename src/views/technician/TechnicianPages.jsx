@@ -565,7 +565,12 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
     studies,
     { search, dateFrom, dateTo, selects: { match_status: matchFilter, verification_status: verifyFilter } },
     { getDateValue: (s) => s.storage_date || s.received_at }
-  );
+  ).sort((a, b) => {
+    const aUnlinked = !a.order_db_id || a.match_status !== 'Matched' ? 0 : 1;
+    const bUnlinked = !b.order_db_id || b.match_status !== 'Matched' ? 0 : 1;
+    if (aUnlinked !== bUnlinked) return aUnlinked - bUnlinked;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
 
   return (
     <Box>

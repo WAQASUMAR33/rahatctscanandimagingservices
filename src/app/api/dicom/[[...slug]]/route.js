@@ -177,7 +177,8 @@ export async function GET(request, context) {
          LEFT JOIN zip_archives za ON za.study_db_id = ds.id
          LEFT JOIN drive_uploads du ON du.study_db_id = ds.id
          ${whereSql}
-         ORDER BY ds.id DESC LIMIT 100`,
+         ORDER BY CASE WHEN ds.order_db_id IS NULL OR ds.match_status <> 'Matched' THEN 0 ELSE 1 END ASC, ds.id DESC
+         LIMIT 100`,
         params
       );
       await attachOrderTests(studies, 'order_db_id', { includeFees: false });
