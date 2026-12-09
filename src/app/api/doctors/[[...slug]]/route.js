@@ -299,7 +299,7 @@ export async function GET(request, context) {
                   po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot,
                   po.scan_status, po.created_at AS registered_at, po.report_collected_at,
                   p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
-                  rad.full_name AS radiologist_name, rad.department AS radiologist_department,
+                  rad.full_name AS radiologist_name,
                   ds.id AS dicom_study_id, ds.study_uid
            FROM radiology_reports rr
            JOIN patient_orders po ON po.id = rr.order_db_id

@@ -30,7 +30,7 @@ export async function GET(request, context) {
         `SELECT rr.*,
                 po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
                 p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
-                rad.full_name AS radiologist_name, rad.department AS radiologist_department,
+                rad.full_name AS radiologist_name,
                 ds.id AS study_db_id, ds.study_uid
          FROM radiology_reports rr
          JOIN patient_orders po ON po.id = rr.order_db_id
@@ -88,7 +88,7 @@ export async function GET(request, context) {
                 po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot,
                 po.scan_status, po.report_collected_at, po.report_collected_by_name, po.created_at AS order_created_at,
                 p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
-                rad.full_name AS radiologist_name, rad.user_id AS radiologist_user_id, rad.department AS radiologist_department,
+                rad.full_name AS radiologist_name, rad.user_id AS radiologist_user_id,
                 ds.study_uid
          FROM radiology_reports rr
          JOIN patient_orders po ON po.id = rr.order_db_id
