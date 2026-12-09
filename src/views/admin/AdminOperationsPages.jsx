@@ -123,7 +123,7 @@ export function AdminFinancialsPage() {
     ...(filterOptions.referredDoctors || []).map((d) => ({
       value: `id:${d.id}`,
       label: d.full_name,
-      sublabel: [d.doctor_code, d.specialization].filter(Boolean).join(' · '),
+      sublabel: [d.doctor_id, d.specialization].filter(Boolean).join(' · '),
     })),
     ...(filterOptions.extraReferredNames || []).map((name) => ({
       value: name,

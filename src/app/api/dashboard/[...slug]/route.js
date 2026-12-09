@@ -331,7 +331,7 @@ export async function GET(request, context) {
          ORDER BY full_name ASC`
       ),
       pool.query(
-        `SELECT id, doctor_code, full_name, specialization, status
+        `SELECT id, doctor_id, full_name, specialization, status
          FROM referred_doctors
          ORDER BY full_name ASC`
       ),
