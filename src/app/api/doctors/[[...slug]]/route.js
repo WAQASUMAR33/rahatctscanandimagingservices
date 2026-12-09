@@ -289,9 +289,9 @@ export async function GET(request, context) {
         const params = [...scope.params];
 
         if (search) {
-          where.push('(rr.report_id LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR po.order_id LIKE ? OR po.test_title_snapshot LIKE ?)');
+          where.push('(rr.report_id LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR p.guardian_name LIKE ? OR po.order_id LIKE ? OR po.test_title_snapshot LIKE ?)');
           const s = `%${search}%`;
-          params.push(s, s, s, s, s);
+          params.push(s, s, s, s, s, s);
         }
 
         const [reports] = await pool.query(

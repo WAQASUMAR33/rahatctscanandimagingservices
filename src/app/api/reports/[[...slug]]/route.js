@@ -81,8 +81,8 @@ export async function GET(request, context) {
       }
       if (search && search.trim()) {
         const s = `%${search.trim()}%`;
-        where.push('(rr.report_id LIKE ? OR po.order_id LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR po.test_title_snapshot LIKE ?)');
-        params.push(s, s, s, s, s);
+        where.push('(rr.report_id LIKE ? OR po.order_id LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR p.guardian_name LIKE ? OR po.test_title_snapshot LIKE ?)');
+        params.push(s, s, s, s, s, s);
       }
 
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';

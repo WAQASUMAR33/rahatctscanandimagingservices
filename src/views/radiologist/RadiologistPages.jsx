@@ -500,7 +500,7 @@ export function ReportEditorPage() {
                 onChange={(val) => setSelectedOrderId(String(val))}
                 options={orders.map((o) => ({
                   value: String(o.id),
-                  label: `${o.order_id} — ${o.patient_name} (${o.patient_id})`,
+                  label: `${o.order_id} — ${o.patient_name}${o.guardian_name ? ` (${[o.guardian_relation, o.guardian_name].filter(Boolean).join(' ')})` : ''} (${o.patient_id})`,
                   sublabel: o.test_title_snapshot,
                 }))}
               />
@@ -509,7 +509,13 @@ export function ReportEditorPage() {
               {selectedOrder && (
                 <Box sx={{ p: 1.5, bgcolor: '#f8fafc', borderRadius: 0, border: '1px solid #e2e8f0' }}>
                   <Typography variant="body2" sx={{ mb: 0.5 }}>
-                    <strong>{selectedOrder.patient_name}</strong> ({selectedOrder.age}y / {selectedOrder.gender}) ·{' '}
+                    <strong>{selectedOrder.patient_name}</strong>
+                    {selectedOrder.guardian_name && (
+                      <Box component="span" sx={{ color: 'text.secondary', ml: 0.5 }}>
+                        ({[selectedOrder.guardian_relation, selectedOrder.guardian_name].filter(Boolean).join(' ')})
+                      </Box>
+                    )}{' '}
+                    ({selectedOrder.age}y / {selectedOrder.gender}) ·{' '}
                     <StatusChip status={existingReport?.status || selectedOrder.scan_status} />
                   </Typography>
                   <OrderedTestsList
@@ -702,7 +708,13 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
                 {filteredReports.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell><strong>{r.report_id}</strong></TableCell>
-                    <TableCell>{r.patient_name} ({r.patient_id})</TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={600}>{r.patient_name}</Typography>
+                      <Typography variant="caption" display="block" color="text.secondary">
+                        {r.guardian_name ? `${[r.guardian_relation, r.guardian_name].filter(Boolean).join(' ')} · ` : ''}
+                        {r.patient_id}
+                      </Typography>
+                    </TableCell>
                     <TableCell>
                       <OrderedTestsList
                         orderedTests={r.ordered_tests}

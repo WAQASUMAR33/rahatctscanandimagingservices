@@ -63,6 +63,9 @@ export function filterPatientRecords(
         haystack = [
           row.patient_name,
           row.full_name,
+          row.guardian_name,
+          row.guardian_relation,
+          row.cnic_or_id,
           row.patient_name_dicom,
           row.patient_id,
           row.patient_id_dicom,

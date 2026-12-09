@@ -791,6 +791,11 @@ export function DoctorTestReportsPage() {
                       <Typography variant="body2" fontWeight={600}>
                         {r.patient_name}
                       </Typography>
+                      {r.guardian_name && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {[r.guardian_relation, r.guardian_name].filter(Boolean).join(' ')}
+                        </Typography>
+                      )}
                       <Typography variant="caption" color="text.secondary">
                         {r.patient_id} · {r.age}y/{r.gender}
                       </Typography>

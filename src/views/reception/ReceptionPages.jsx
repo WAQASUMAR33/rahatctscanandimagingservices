@@ -40,6 +40,7 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import EditIcon from '@mui/icons-material/Edit';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -842,7 +843,44 @@ export function PatientListPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedPatient, setSelectedPatient] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({});
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const debouncedSearch = useDebounce(search, 250);
+
+  const openEditPatient = (p) => {
+    setEditTarget(p);
+    setEditForm({
+      full_name: p.full_name || '',
+      guardian_relation: p.guardian_relation || (p.gender === 'Female' ? 'D/O' : 'S/O'),
+      guardian_name: p.guardian_name || '',
+      age: p.age ?? '',
+      gender: p.gender || 'Male',
+      phone: p.phone || '',
+      cnic_or_id: p.cnic_or_id || '',
+      address: p.address || '',
+      referred_by: p.referred_by || '',
+      clinical_history: p.clinical_history || '',
+    });
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSavingEdit(true);
+    try {
+      const res = await api.patch(`/patients/${editTarget.id}`, editForm);
+      setSnackbar({ open: true, message: res.data.message || 'Patient updated.', severity: 'success' });
+      setEditTarget(null);
+      setSelectedPatient(null);
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Update failed.', severity: 'error' });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const load = useCallback(async () => {
     const res = await api.get('/patients', {
@@ -1057,14 +1095,24 @@ export function PatientListPage() {
                       </Typography>
                     </TableCell>
                     <TableCell align="right">
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        startIcon={<VisibilityIcon />}
-                        onClick={() => setSelectedPatient(p)}
-                      >
-                        Details
-                      </Button>
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<EditIcon />}
+                          onClick={() => openEditPatient(p)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<VisibilityIcon />}
+                          onClick={() => setSelectedPatient(p)}
+                        >
+                          Details
+                        </Button>
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1262,11 +1310,151 @@ export function PatientListPage() {
           )}
         </DialogContent>
         <DialogActions>
+          {selectedPatient && (
+            <Button variant="outlined" startIcon={<EditIcon />} onClick={() => openEditPatient(selectedPatient)}>
+              Edit Patient / Guardian
+            </Button>
+          )}
           <Button variant="contained" onClick={() => setSelectedPatient(null)}>
             Close
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Edit Patient & Guardian Information Dialog */}
+      <Dialog open={Boolean(editTarget)} onClose={() => !savingEdit && setEditTarget(null)} maxWidth="sm" fullWidth>
+        <Box component="form" onSubmit={handleSaveEdit}>
+          <DialogTitle>
+            Edit Patient Information — {editTarget?.patient_id}
+          </DialogTitle>
+          <DialogContent dividers>
+            <Grid container spacing={2} sx={{ mt: 0.2 }}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  required
+                  size="small"
+                  label="Patient Full Name"
+                  value={editForm.full_name || ''}
+                  onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 6, sm: 3 }}>
+                <TextField
+                  fullWidth
+                  required
+                  size="small"
+                  type="number"
+                  label="Age (Years)"
+                  inputProps={{ min: 0, max: 130 }}
+                  value={editForm.age ?? ''}
+                  onChange={(e) => setEditForm({ ...editForm, age: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 6, sm: 3 }}>
+                <SearchableSelect
+                  required
+                  label="Gender"
+                  value={editForm.gender || 'Male'}
+                  onChange={(val) => setEditForm({ ...editForm, gender: val })}
+                  options={[
+                    { value: 'Male', label: 'Male' },
+                    { value: 'Female', label: 'Female' },
+                    { value: 'Other', label: 'Other' },
+                  ]}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <SearchableSelect
+                  label="Relation (S/O, D/O, W/O)"
+                  value={editForm.guardian_relation || 'S/O'}
+                  onChange={(val) => setEditForm({ ...editForm, guardian_relation: val })}
+                  options={[
+                    { value: 'S/O', label: 'S/O — Son of' },
+                    { value: 'D/O', label: 'D/O — Daughter of' },
+                    { value: 'W/O', label: 'W/O — Wife of' },
+                    { value: 'C/O', label: 'C/O — Care of' },
+                  ]}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 8 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label={
+                    editForm.guardian_relation === 'W/O'
+                      ? 'Husband Name'
+                      : editForm.guardian_relation === 'C/O'
+                        ? 'Guardian / Care Of Name'
+                        : 'Father / Guardian Name'
+                  }
+                  placeholder="Enter father, husband, or guardian name"
+                  value={editForm.guardian_name || ''}
+                  onChange={(e) => setEditForm({ ...editForm, guardian_name: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  required
+                  size="small"
+                  label="Contact Phone"
+                  value={editForm.phone || ''}
+                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="CNIC / National ID"
+                  value={editForm.cnic_or_id || ''}
+                  onChange={(e) => setEditForm({ ...editForm, cnic_or_id: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Address / City"
+                  value={editForm.address || ''}
+                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Referred By Doctor"
+                  value={editForm.referred_by || ''}
+                  onChange={(e) => setEditForm({ ...editForm, referred_by: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  multiline
+                  rows={2}
+                  label="Clinical History / Indication"
+                  value={editForm.clinical_history || ''}
+                  onChange={(e) => setEditForm({ ...editForm, clinical_history: e.target.value })}
+                />
+              </Grid>
+            </Grid>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setEditTarget(null)} disabled={savingEdit}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={savingEdit}>
+              {savingEdit ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }
@@ -1387,7 +1575,13 @@ export function ReceiptsPage() {
                 {filteredOrders.map((o) => (
                   <TableRow key={o.id} hover>
                     <TableCell><strong>{o.receipt_number}</strong></TableCell>
-                    <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={600}>{o.patient_name}</Typography>
+                      <Typography variant="caption" display="block" color="text.secondary">
+                        {o.guardian_name ? `${[o.guardian_relation, o.guardian_name].filter(Boolean).join(' ')} · ` : ''}
+                        {o.patient_id}
+                      </Typography>
+                    </TableCell>
                     <TableCell>
                       <OrderedTestsList
                         orderedTests={o.ordered_tests}
@@ -1593,7 +1787,13 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
                   {filteredPendingOrders.map((o) => (
                     <TableRow key={o.id}>
                       <TableCell>{o.order_id}</TableCell>
-                      <TableCell>{o.patient_name} ({o.patient_id})</TableCell>
+                      <TableCell>
+                      <Typography variant="body2" fontWeight={600}>{o.patient_name}</Typography>
+                      <Typography variant="caption" display="block" color="text.secondary">
+                        {o.guardian_name ? `${[o.guardian_relation, o.guardian_name].filter(Boolean).join(' ')} · ` : ''}
+                        {o.patient_id}
+                      </Typography>
+                    </TableCell>
                       <TableCell>
                         <OrderedTestsList
                           orderedTests={o.ordered_tests}
@@ -1617,7 +1817,17 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
                   {filteredReports.map((r) => (
                     <TableRow key={r.id} hover>
                       <TableCell><strong>{r.report_id}</strong></TableCell>
-                      <TableCell>{r.patient_name} ({r.patient_id})<Typography variant="caption" display="block" color="text.secondary">{r.order_id}</Typography></TableCell>
+                      <TableCell>
+                        <Typography variant="body2" fontWeight={600}>
+                          {r.patient_name} ({r.patient_id})
+                        </Typography>
+                        {r.guardian_name && (
+                          <Typography variant="caption" display="block" color="text.secondary">
+                            {[r.guardian_relation, r.guardian_name].filter(Boolean).join(' ')}
+                          </Typography>
+                        )}
+                        <Typography variant="caption" display="block" color="text.secondary">{r.order_id}</Typography>
+                      </TableCell>
                       <TableCell>
                         <OrderedTestsList
                           orderedTests={r.ordered_tests}

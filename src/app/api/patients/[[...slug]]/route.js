@@ -87,9 +87,9 @@ export async function GET(request, context) {
       if (search && search.trim()) {
         const s = `%${search.trim()}%`;
         where.push(
-          '(po.order_id LIKE ? OR po.accession_number LIKE ? OR po.receipt_number LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR po.test_title_snapshot LIKE ?)'
+          '(po.order_id LIKE ? OR po.accession_number LIKE ? OR po.receipt_number LIKE ? OR p.patient_id LIKE ? OR p.full_name LIKE ? OR p.guardian_name LIKE ? OR po.test_title_snapshot LIKE ?)'
         );
-        params.push(s, s, s, s, s, s);
+        params.push(s, s, s, s, s, s, s);
       }
 
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -508,6 +508,82 @@ export async function POST(request, context) {
 
 export async function PATCH(request, context) {
   const { slug = [] } = await context.params;
+
+  // PATCH /api/patients/:id — Update patient demographics & guardian (S/O, D/O, W/O, C/O) info
+  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
+    const auth = await requireAuth(request, ['Admin', 'Receptionist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensurePatientGuardianSchema();
+      const patientDbId = Number(slug[0]);
+      const [[existing]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      if (!existing) {
+        return NextResponse.json({ message: 'Patient not found.' }, { status: 404 });
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const fullName = String(body.full_name ?? existing.full_name ?? '').trim();
+      if (!fullName) {
+        return NextResponse.json({ message: 'Patient full name is required.' }, { status: 400 });
+      }
+      const ageNum = body.age !== undefined && body.age !== '' ? Number(body.age) : Number(existing.age);
+      if (Number.isNaN(ageNum) || ageNum < 0 || ageNum > 130) {
+        return NextResponse.json({ message: 'Valid patient age is required.' }, { status: 400 });
+      }
+      const gender = ['Male', 'Female', 'Other'].includes(body.gender) ? body.gender : existing.gender;
+      const phone = String(body.phone ?? existing.phone ?? '').trim();
+      if (!phone) {
+        return NextResponse.json({ message: 'Patient phone number is required.' }, { status: 400 });
+      }
+
+      const cleanGuardianName =
+        body.guardian_name !== undefined ? String(body.guardian_name || '').trim() || null : existing.guardian_name;
+      const allowedRelations = ['S/O', 'D/O', 'W/O', 'C/O'];
+      const requestedRel = body.guardian_relation !== undefined ? String(body.guardian_relation || '').trim() : existing.guardian_relation;
+      const cleanGuardianRel = cleanGuardianName && allowedRelations.includes(requestedRel) ? requestedRel : null;
+      const cnicOrId = body.cnic_or_id !== undefined ? String(body.cnic_or_id || '').trim() || null : existing.cnic_or_id;
+      const address = body.address !== undefined ? String(body.address || '').trim() || null : existing.address;
+      const referredBy = body.referred_by !== undefined ? String(body.referred_by || '').trim() || null : existing.referred_by;
+      const clinicalHistory =
+        body.clinical_history !== undefined ? String(body.clinical_history || '').trim() || null : existing.clinical_history;
+
+      await pool.query(
+        `UPDATE patients
+         SET full_name = ?, guardian_relation = ?, guardian_name = ?, age = ?, gender = ?,
+             phone = ?, cnic_or_id = ?, address = ?, referred_by = ?, clinical_history = ?
+         WHERE id = ?`,
+        [fullName, cleanGuardianRel, cleanGuardianName, ageNum, gender, phone, cnicOrId, address, referredBy, clinicalHistory, patientDbId]
+      );
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'PATIENT_PROFILE_UPDATED',
+        module: 'Reception',
+        entityType: 'Patient',
+        entityId: existing.patient_id,
+        oldValues: {
+          full_name: existing.full_name,
+          guardian_relation: existing.guardian_relation,
+          guardian_name: existing.guardian_name,
+          phone: existing.phone,
+        },
+        newValues: {
+          full_name: fullName,
+          guardian_relation: cleanGuardianRel,
+          guardian_name: cleanGuardianName,
+          phone,
+        },
+      });
+
+      const [[updated]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      return NextResponse.json({ message: 'Patient information updated successfully.', patient: updated });
+    } catch (err) {
+      console.error('[Patients] Update error:', err);
+      return NextResponse.json({ message: 'Failed to update patient information.' }, { status: 500 });
+    }
+  }
+
   if (slug.length !== 3 || slug[0] !== 'orders') {
     return NextResponse.json({ message: 'Not found.' }, { status: 404 });
   }
