@@ -272,9 +272,20 @@ export async function generatePatientSlipPdfDoc({
   const rightCardX = marginX + leftCardW + gap;
   const cardHeaderH = 6.8;
 
+  const guardianLabel =
+    order.guardian_relation === 'W/O'
+      ? 'Husband Name'
+      : order.guardian_relation === 'C/O'
+        ? 'Guardian Name'
+        : 'Father/Husband';
+  const guardianFormatted = order.guardian_name
+    ? `${order.guardian_relation ? `${order.guardian_relation} ` : ''}${String(order.guardian_name).trim().toUpperCase()}`
+    : '—';
+
   const patientRows = [
     ['Patient ID', order.patient_id || '—', true, PRIMARY],
     ['Patient Name', String(order.patient_name || '—').toUpperCase(), true, DARK],
+    [guardianLabel, guardianFormatted, false, DARK],
     ['CNIC / National ID', order.cnic_or_id || '—', false, DARK],
     ['Contact Number', order.phone || '—', false, DARK],
     ['Address / City', order.address || '—', false, DARK],
@@ -290,9 +301,10 @@ export async function generatePatientSlipPdfDoc({
     ['Payment Method', order.payment_method || 'Cash', false, DARK],
     ['Payment Status', paymentStatus, true, statusRgb],
     ['Scan Advised By', order.referred_by || 'Self / Walk-in', false, DARK],
+    ['Order Date', formatSlipDateTime(order.created_at).slice(0, 16), false, DARK],
   ];
 
-  const rowH = 6.2;
+  const rowH = 5.9;
   const infoCardH = cardHeaderH + Math.max(patientRows.length, visitRows.length) * rowH + 2.5;
 
   // Left Card: Patient Information

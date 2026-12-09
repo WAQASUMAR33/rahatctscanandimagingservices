@@ -3,6 +3,7 @@ import pool from '@/lib/database/pool';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { generateReportId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensurePatientGuardianSchema } from '@/lib/database/ensurePatientGuardianSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 import { isRichHtml, sanitizeRichHtml, stripHtmlToText } from '@/lib/utils/richText';
 
@@ -25,11 +26,12 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist']);
     if (auth.error) return auth.error;
     try {
+      await ensurePatientGuardianSchema();
       const orderId = Number(slug[1]);
       const [[report]] = await pool.query(
         `SELECT rr.*,
                 po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
-                p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+                p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                 rad.full_name AS radiologist_name,
                 ds.id AS study_db_id, ds.study_uid
          FROM radiology_reports rr
@@ -59,6 +61,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist']);
     if (auth.error) return auth.error;
     try {
+      await ensurePatientGuardianSchema();
       const status = searchParams.get('status');
       const mineOnly = searchParams.get('mineOnly');
       const search = searchParams.get('search');
@@ -87,7 +90,7 @@ export async function GET(request, context) {
         `SELECT rr.*,
                 po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot,
                 po.scan_status, po.report_collected_at, po.report_collected_by_name, po.created_at AS order_created_at,
-                p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+                p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                 rad.full_name AS radiologist_name, rad.user_id AS radiologist_user_id,
                 ds.study_uid
          FROM radiology_reports rr

@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth/serverAuth';
 import { generatePatientId, generateOrderIds } from '@/lib/utils/idGenerator';
 import { ensureDoctorSchema } from '@/lib/database/ensureDoctorSchema';
 import { ensureMultiTestSchema, attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensurePatientGuardianSchema } from '@/lib/database/ensurePatientGuardianSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 
 export const runtime = 'nodejs';
@@ -18,9 +19,11 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Receptionist']);
     if (auth.error) return auth.error;
     try {
+      await ensurePatientGuardianSchema();
       const id = Number(slug[1]);
       const [[order]] = await pool.query(
-        `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone,
+        `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name,
+                p.age, p.gender, p.phone,
                 p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                 reg.full_name AS registered_by_name, reg.user_id AS registered_by_code, reg.role AS registered_by_role,
                 authU.full_name AS discount_authorized_by_name
@@ -45,6 +48,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Receptionist', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
     try {
+      await ensurePatientGuardianSchema();
       const status = searchParams.get('status');
       const search = searchParams.get('search');
       const assignedToMe = searchParams.get('assignedToMe');
@@ -102,7 +106,7 @@ export async function GET(request, context) {
                 po.assigned_technician_id, po.assigned_radiologist_id,
                 po.patient_verified_at, po.scan_started_at, po.scan_completed_at,
                 po.report_collected_at, po.report_collected_by_name, po.created_at, po.updated_at,
-                p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.referred_by, p.clinical_history,
+                p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.referred_by, p.clinical_history,
                 tech.full_name AS technician_name,
                 rad.full_name AS radiologist_name,
                 reg.full_name AS registered_by_name,
@@ -149,6 +153,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Receptionist']);
     if (auth.error) return auth.error;
     try {
+      await ensurePatientGuardianSchema();
       const search = String(searchParams.get('search') || '').trim();
       const statusFilter = String(searchParams.get('status') || 'All').trim();
       const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
@@ -181,12 +186,12 @@ export async function GET(request, context) {
       const params = [];
       if (search) {
         where.push(
-          `(p.patient_id LIKE ? OR p.full_name LIKE ? OR p.phone LIKE ? OR p.referred_by LIKE ?
+          `(p.patient_id LIKE ? OR p.full_name LIKE ? OR p.guardian_name LIKE ? OR p.phone LIKE ? OR p.referred_by LIKE ?
             OR po.order_id LIKE ? OR po.test_title_snapshot LIKE ?
             OR COALESCE(rep_rad.full_name, ord_rad.full_name) LIKE ?)`
         );
         const s = `%${search}%`;
-        params.push(s, s, s, s, s, s, s);
+        params.push(s, s, s, s, s, s, s, s);
       }
       if (['Waiting', 'Report Prepared', 'Received'].includes(statusFilter)) {
         where.push(`(${statusExpr}) = ?`);
@@ -197,7 +202,7 @@ export async function GET(request, context) {
       const [[[countRow]], [patients], [[statsRow]]] = await Promise.all([
         pool.query(`SELECT COUNT(*) AS total ${baseJoins} ${whereSql}`, params),
         pool.query(
-          `SELECT p.id, p.patient_id, p.full_name, p.age, p.gender, p.phone, p.address,
+          `SELECT p.id, p.patient_id, p.full_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address,
                   p.referred_by, p.clinical_history, p.created_at, p.updated_at,
                   reg_u.full_name AS registered_by_name,
                   (SELECT COUNT(*) FROM patient_orders po_cnt WHERE po_cnt.patient_db_id = p.id) AS total_orders,
@@ -261,13 +266,15 @@ export async function POST(request, context) {
   const auth = await requireAuth(request, ['Admin', 'Receptionist']);
   if (auth.error) return auth.error;
 
-  await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema()]);
+  await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
   const connection = await pool.getConnection();
   try {
     const body = await request.json().catch(() => ({}));
     const {
       existing_patient_db_id,
       full_name,
+      guardian_relation = '',
+      guardian_name = '',
       age,
       gender,
       phone,
@@ -377,13 +384,21 @@ export async function POST(request, context) {
         }
       }
 
+      const cleanGuardianName = String(guardian_name || '').trim() || null;
+      const allowedRelations = ['S/O', 'D/O', 'W/O', 'C/O'];
+      const cleanGuardianRelation = cleanGuardianName && allowedRelations.includes(String(guardian_relation || '').trim())
+        ? String(guardian_relation).trim()
+        : null;
+
       const [patRes] = await connection.query(
         `INSERT INTO patients
-          (patient_id, full_name, age, gender, phone, cnic_or_id, address, referred_by, referred_doctor_id, clinical_history, registered_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (patient_id, full_name, guardian_relation, guardian_name, age, gender, phone, cnic_or_id, address, referred_by, referred_doctor_id, clinical_history, registered_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           patientId,
           String(full_name).trim(),
+          cleanGuardianRelation,
+          cleanGuardianName,
           Number(age),
           gender,
           String(phone).trim(),
@@ -446,7 +461,7 @@ export async function POST(request, context) {
     await connection.commit();
 
     const [[orderDetail]] = await pool.query(
-      `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone,
+      `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone,
               p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
               u.full_name AS registered_by_name, u.user_id AS registered_by_code, u.role AS registered_by_role,
               t.full_name AS technician_name, r.full_name AS radiologist_name

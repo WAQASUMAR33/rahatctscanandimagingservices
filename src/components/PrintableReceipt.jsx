@@ -78,6 +78,15 @@ export default function PrintableReceipt({
   const designation = order.registered_by_role || 'Receptionist';
   const printedBy = printedByName || empName;
   const advisedBy = order.referred_by || 'Self / Walk-in';
+  const guardianLabel =
+    order.guardian_relation === 'W/O'
+      ? 'Husband Name'
+      : order.guardian_relation === 'C/O'
+        ? 'Guardian Name'
+        : 'Father/Husband';
+  const guardianDisplay = order.guardian_name
+    ? `${order.guardian_relation ? `${order.guardian_relation} ` : ''}${String(order.guardian_name).trim().toUpperCase()}`
+    : '—';
 
   return (
     <Box
@@ -231,6 +240,7 @@ export default function PrintableReceipt({
                 {[
                   ['Patient ID', order.patient_id || '—', true, '#0b5574'],
                   ['Patient Name', String(order.patient_name || '—').toUpperCase(), true, '#0f172a'],
+                  [guardianLabel, guardianDisplay, false, '#0f172a'],
                   ['CNIC / National ID', order.cnic_or_id || '—', false, '#0f172a'],
                   ['Contact Number', order.phone || '—', false, '#0f172a'],
                   ['Address / City', order.address || '—', false, '#0f172a'],
@@ -271,6 +281,7 @@ export default function PrintableReceipt({
                   ['Payment Method', order.payment_method || 'Cash', false, '#0f172a'],
                   ['Payment Status', paymentStatus, true, statusColor],
                   ['Scan Advised By', advisedBy, false, '#0f172a'],
+                  ['Order Date', formatSlipDateTime(order.created_at).slice(0, 16), false, '#0f172a'],
                 ].map(([lbl, val, bold, col], idx) => (
                   <Box
                     key={lbl}

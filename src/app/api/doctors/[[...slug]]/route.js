@@ -9,6 +9,7 @@ import {
 } from '@/lib/database/ensureDoctorSchema';
 import { generateSequentialId, previewNextDoctorId } from '@/lib/utils/idGenerator';
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
+import { ensurePatientGuardianSchema } from '@/lib/database/ensurePatientGuardianSchema';
 import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
 import { buildHostingerSignedUrl } from '@/lib/storage/dicomStorage';
 import { logActivity } from '@/lib/utils/auditLogger';
@@ -282,6 +283,7 @@ export async function GET(request, context) {
     // GET /api/doctors/portal/reports — Finalized test reports ONLY for this doctor's referred patients
     if (sub === 'reports') {
       try {
+        await ensurePatientGuardianSchema();
         const search = String(searchParams.get('search') || '').trim();
         const where = [scope.clause, "rr.status = 'Finalized'"];
         const params = [...scope.params];
@@ -298,7 +300,7 @@ export async function GET(request, context) {
                   rr.status, rr.finalized_at, rr.printed_count,
                   po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot,
                   po.scan_status, po.created_at AS registered_at, po.report_collected_at,
-                  p.patient_id, p.full_name AS patient_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+                  p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                   rad.full_name AS radiologist_name,
                   ds.id AS dicom_study_id, ds.study_uid
            FROM radiology_reports rr

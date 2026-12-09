@@ -30,6 +30,9 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
     : report.clinical_history || '';
   const radiologistName = report.radiologist_name || 'Consultant Radiologist';
   const qual = report.radiologist_department ? ` (${report.radiologist_department})` : '';
+  const guardianDisplay = report.guardian_name
+    ? `${report.guardian_relation ? `${report.guardian_relation} ` : ''}${String(report.guardian_name).trim().toUpperCase()}`
+    : '—';
 
   return (
     <Box
@@ -144,7 +147,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
               lineHeight: 1.4,
             }}
           >
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Patient ID:</Box>
               <Box sx={{ fontWeight: 700 }}>{report.patient_id || '—'}</Box>
             </Box>
@@ -153,7 +156,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
               <Box>{report.gender || '—'}</Box>
             </Box>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Name:</Box>
               <Box sx={{ fontWeight: 700, textTransform: 'uppercase' }}>{report.patient_name || '—'}</Box>
             </Box>
@@ -162,34 +165,43 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
               <Box>{report.age ? `${report.age} Years` : '—'}</Box>
             </Box>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75 }}>
-              <Box sx={{ color: '#1e293b' }}>CNIC / ID:</Box>
-              <Box>{report.cnic_or_id || '—'}</Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>Father/Husband Name:</Box>
+              <Box>{guardianDisplay}</Box>
             </Box>
             <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Order #:</Box>
               <Box>{report.order_id || '—'}</Box>
             </Box>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75 }}>
-              <Box sx={{ color: '#1e293b' }}>Contact Number:</Box>
-              <Box>{report.phone || '—'}</Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>CNIC / ID:</Box>
+              <Box>{report.cnic_or_id || '—'}</Box>
             </Box>
             <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Accession #:</Box>
               <Box>{report.accession_number || '—'}</Box>
             </Box>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75 }}>
-              <Box sx={{ color: '#1e293b' }}>Address:</Box>
-              <Box>{report.address || '—'}</Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>Contact Number:</Box>
+              <Box>{report.phone || '—'}</Box>
             </Box>
             <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Referred By:</Box>
               <Box>{report.referred_by || 'Self / Walk-in'}</Box>
             </Box>
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 0.75, gridColumn: { sm: '1 / -1' } }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>Address:</Box>
+              <Box>{report.address || '—'}</Box>
+            </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>Report ID:</Box>
+              <Box>{report.report_id || '—'}</Box>
+            </Box>
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: '142px 1fr', gap: 0.75, gridColumn: { sm: '1 / -1' } }}>
               <Box sx={{ color: '#1e293b' }}>Printing Date:</Box>
               <Box>{printTimestamp}</Box>
             </Box>

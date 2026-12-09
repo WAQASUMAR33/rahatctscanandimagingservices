@@ -43,6 +43,8 @@ const SAMPLE_PREVIEW_ORDER = {
   accession_number: 'ACC-2026-0105',
   patient_id: 'RCSC-2026-0105',
   patient_name: 'Sample Patient',
+  guardian_relation: 'S/O',
+  guardian_name: 'Muhammad Asghar',
   cnic_or_id: '34402-0000000-1',
   age: 42,
   gender: 'Male',

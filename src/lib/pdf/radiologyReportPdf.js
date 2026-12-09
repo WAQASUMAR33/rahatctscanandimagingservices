@@ -206,12 +206,17 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const col2LabelX = marginX + 98;
   const col2ValX = marginX + 132;
 
+  const guardianFormatted = report.guardian_name
+    ? `${report.guardian_relation ? `${report.guardian_relation} ` : ''}${String(report.guardian_name).trim().toUpperCase()}`
+    : '—';
+
   const pairedRows = [
     ['Patient ID:', report.patient_id || '—', 'Gender:', report.gender || '—'],
     ['Name:', String(report.patient_name || '—').toUpperCase(), 'Age:', report.age ? `${report.age} Years` : '—'],
-    ['CNIC / ID:', report.cnic_or_id || '—', 'Order #:', report.order_id || '—'],
-    ['Contact Number:', report.phone || '—', 'Accession #:', report.accession_number || '—'],
-    ['Address:', report.address || '—', 'Referred By:', report.referred_by || 'Self / Walk-in'],
+    ['Father/Husband Name:', guardianFormatted, 'Order #:', report.order_id || '—'],
+    ['CNIC / ID:', report.cnic_or_id || '—', 'Accession #:', report.accession_number || '—'],
+    ['Contact Number:', report.phone || '—', 'Referred By:', report.referred_by || 'Self / Walk-in'],
+    ['Address:', report.address || '—', 'Report ID:', report.report_id || '—'],
   ];
 
   doc.setFontSize(9.2);

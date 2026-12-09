@@ -190,6 +190,9 @@ const INITIAL_REGISTRATION_FORM = {
   full_name: '',
   age: '',
   gender: 'Male',
+  guardian_relation: 'S/O',
+  guardian_name: '',
+  cnic_or_id: '',
   phone: '',
   address: '',
   referred_by: '',
@@ -348,12 +351,53 @@ export function RegisterPatientPage() {
                         required
                         label="Gender"
                         value={form.gender}
-                        onChange={(val) => setForm({ ...form, gender: val })}
+                        onChange={(val) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            gender: val,
+                            guardian_relation:
+                              !prev.guardian_name.trim() && (prev.guardian_relation === 'S/O' || prev.guardian_relation === 'D/O')
+                                ? val === 'Female'
+                                  ? 'D/O'
+                                  : 'S/O'
+                                : prev.guardian_relation,
+                          }))
+                        }
                         options={[
                           { value: 'Male', label: 'Male' },
                           { value: 'Female', label: 'Female' },
                           { value: 'Other', label: 'Other' },
                         ]}
+                      />
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <SearchableSelect
+                        label="Relation (S/O, D/O, W/O)"
+                        value={form.guardian_relation}
+                        onChange={(val) => setForm({ ...form, guardian_relation: val })}
+                        options={[
+                          { value: 'S/O', label: 'S/O — Son of' },
+                          { value: 'D/O', label: 'D/O — Daughter of' },
+                          { value: 'W/O', label: 'W/O — Wife of' },
+                          { value: 'C/O', label: 'C/O — Care of' },
+                        ]}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 8 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label={
+                          form.guardian_relation === 'W/O'
+                            ? 'Husband Name'
+                            : form.guardian_relation === 'C/O'
+                              ? 'Guardian / Care Of Name'
+                              : 'Father / Guardian Name'
+                        }
+                        placeholder={form.guardian_relation === 'W/O' ? 'e.g., Muhammad Tariq' : 'e.g., Muhammad Asghar'}
+                        value={form.guardian_name}
+                        onChange={(e) => setForm({ ...form, guardian_name: e.target.value })}
                       />
                     </Grid>
 
@@ -366,6 +410,16 @@ export function RegisterPatientPage() {
                         placeholder="+92-3XX-XXXXXXX"
                         value={form.phone}
                         onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="CNIC / National ID (Optional)"
+                        placeholder="e.g., 34402-1234567-1"
+                        value={form.cnic_or_id}
+                        onChange={(e) => setForm({ ...form, cnic_or_id: e.target.value })}
                       />
                     </Grid>
                     <Grid size={{ xs: 12, sm: 6 }}>
@@ -412,11 +466,11 @@ export function RegisterPatientPage() {
                       </Grid>
                     )}
 
-                    <Grid size={{ xs: 12 }}>
+                    <Grid size={{ xs: 12, sm: 6 }}>
                       <TextField
                         fullWidth
                         size="small"
-                        label="Address (Optional)"
+                        label="Address / City (Optional)"
                         placeholder="Street, area, or city"
                         value={form.address}
                         onChange={(e) => setForm({ ...form, address: e.target.value })}
@@ -946,6 +1000,11 @@ export function PatientListPage() {
                       </Typography>
                       <Typography variant="body2" fontWeight={600}>
                         {p.full_name}
+                        {p.guardian_name && (
+                          <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary', ml: 0.6 }}>
+                            ({[p.guardian_relation, p.guardian_name].filter(Boolean).join(' ')})
+                          </Box>
+                        )}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" display="block">
                         {p.age}y / {p.gender} · {p.phone}
@@ -1055,6 +1114,11 @@ export function PatientListPage() {
                   <Typography variant="body2" fontWeight={600}>
                     {selectedPatient.full_name} ({selectedPatient.age}y / {selectedPatient.gender})
                   </Typography>
+                  {selectedPatient.guardian_name && (
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {[selectedPatient.guardian_relation || 'Guardian', selectedPatient.guardian_name].join(' ')}
+                    </Typography>
+                  )}
                   <Typography variant="caption" color="text.secondary">{selectedPatient.phone}</Typography>
                 </Grid>
                 <Grid size={{ xs: 12, sm: 4 }}>

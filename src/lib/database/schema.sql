@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS `patients` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `patient_id` VARCHAR(32) NOT NULL,
   `full_name` VARCHAR(150) NOT NULL,
+  `guardian_relation` VARCHAR(16) NULL,
+  `guardian_name` VARCHAR(150) NULL,
   `age` INT UNSIGNED NOT NULL,
   `gender` ENUM('Male', 'Female', 'Other') NOT NULL,
   `phone` VARCHAR(30) NOT NULL,
