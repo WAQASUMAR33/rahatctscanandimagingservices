@@ -10,5 +10,7 @@ clinic-orthanc-bridge/synced_studies.json
 clinic-orthanc-bridge/bridge_resume.json
 clinic-orthanc-bridge/bridge.log
 clinic-orthanc-bridge/*.exe
+desktop-app/*.exe
+desktop-app/*.ico
 *.log
 .DS_Store
