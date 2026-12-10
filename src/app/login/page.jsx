@@ -8,7 +8,6 @@ import {
   Button,
   Card,
   CardContent,
-  Divider,
   Grid2 as Grid,
   IconButton,
   InputAdornment,
@@ -27,14 +26,6 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useAuth, getRoleHomePath } from '@/context/AuthContext';
 import { useBranding } from '@/context/BrandingContext';
-
-const DEMO_ACCOUNTS = [
-  { role: 'Admin', username: 'admin', pass: 'Admin@123', color: '#0b5574', bg: '#ecfeff' },
-  { role: 'Receptionist', username: 'reception', pass: 'Staff@123', color: '#0f766e', bg: '#f0fdfa' },
-  { role: 'Technician', username: 'technician', pass: 'Staff@123', color: '#0369a1', bg: '#f0f9ff' },
-  { role: 'Radiologist', username: 'radiologist', pass: 'Staff@123', color: '#15803d', bg: '#ecfdf5' },
-  { role: 'Doctor', username: 'doctor', pass: 'Staff@123', color: '#b45309', bg: '#fffbeb' },
-];
 
 const HIGHLIGHTS = [
   {
@@ -328,59 +319,15 @@ export default function LoginPage() {
                 </Button>
               </Box>
 
-              <Divider sx={{ my: 3 }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                  Quick Demo Sign-In (Click Role)
-                </Typography>
-              </Divider>
-
-              <Grid container spacing={1}>
-                {DEMO_ACCOUNTS.map((acc) => {
-                  const selected = username === acc.username;
-                  return (
-                    <Grid key={acc.role} size={{ xs: 6 }}>
-                      <Box
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          setUsername(acc.username);
-                          setPassword(acc.pass);
-                          setError('');
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            setUsername(acc.username);
-                            setPassword(acc.pass);
-                            setError('');
-                          }
-                        }}
-                        sx={{
-                          px: 1.4,
-                          py: 0.9,
-                          borderRadius: 0,
-                          cursor: 'pointer',
-                          bgcolor: selected ? acc.bg : '#f8fafc',
-                          border: '1px solid',
-                          borderColor: selected ? acc.color : 'rgba(15, 23, 42, 0.1)',
-                          transition: 'all 160ms ease',
-                          '&:hover': {
-                            bgcolor: acc.bg,
-                            borderColor: acc.color,
-                            transform: 'translateY(-1px)',
-                          },
-                        }}
-                      >
-                        <Typography variant="caption" fontWeight={700} sx={{ color: acc.color, display: 'block', lineHeight: 1.2 }}>
-                          {acc.role}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
-                          @{acc.username}
-                        </Typography>
-                      </Box>
-                    </Grid>
-                  );
-                })}
-              </Grid>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                textAlign="center"
+                sx={{ mt: 2.5 }}
+              >
+                Authorized personnel only. Contact your system administrator if you need account access.
+              </Typography>
             </CardContent>
           </Card>
         </Grid>
