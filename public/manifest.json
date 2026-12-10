@@ -1,0 +1,22 @@
+{
+  "name": "Rahat CT Scan & Imaging Services",
+  "short_name": "Rahat CT Scan",
+  "description": "Diagnostic Imaging, Hitachi CT DICOM & Radiology Management Suite",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#072636",
+  "theme_color": "#072636",
+  "icons": [
+    {
+      "src": "/app-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.ico",
+      "sizes": "32x32 48x48 64x64 128x128",
+      "type": "image/x-icon"
+    }
+  ]
+}

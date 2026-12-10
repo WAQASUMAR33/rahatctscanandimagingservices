@@ -5,6 +5,15 @@ import './globals.css';
 export const metadata = {
   title: 'Rahat CT Scan & Imaging Services — Diagnostic Imaging & Radiology Management',
   description: 'Rahat CT Scan & Imaging Services — Diagnostic Imaging, Hitachi CT DICOM & Radiology Portal',
+  manifest: '/manifest.json',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/app-logo.png', type: 'image/png', sizes: '512x512' },
+    ],
+    shortcut: '/favicon.ico',
+    apple: '/app-logo.png',
+  },
 };
 
 export const viewport = {
