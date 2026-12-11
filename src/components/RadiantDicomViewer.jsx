@@ -228,6 +228,7 @@ export default function RadiantDicomViewer({
   const [zipError, setZipError] = useState('');
   const [launchingRadiant, setLaunchingRadiant] = useState(false);
   const [radiantNotice, setRadiantNotice] = useState('');
+  const [radiantProtocolUrl, setRadiantProtocolUrl] = useState('');
 
   const files = useMemo(() => {
     if (selectedSeriesKey === 'ALL' || seriesList.length <= 1) return baseFiles;
@@ -335,6 +336,7 @@ export default function RadiantDicomViewer({
     setGeneratedArchive(null);
     setZipError('');
     setRadiantNotice('');
+    setRadiantProtocolUrl('');
     huCacheRef.current.clear();
   }, [study?.id]);
 
@@ -588,20 +590,17 @@ export default function RadiantDicomViewer({
     if (!study?.id || study.storage_status === 'Purged' || launchingRadiant) return;
     setLaunchingRadiant(true);
     setRadiantNotice('');
+    setRadiantProtocolUrl('');
     setZipError('');
     try {
       const res = await api.post(`/dicom/studies/${study.id}/radiant-link`);
       const protocolUrl = res.data?.protocolUrl;
       if (protocolUrl) {
+        setRadiantProtocolUrl(protocolUrl);
         // Trigger registered Windows protocol handler (rahatradiant://) to open study in RadiAnt Desktop
-        const link = document.createElement('a');
-        link.href = protocolUrl;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        window.location.assign(protocolUrl);
         setRadiantNotice(
-          'Launching RadiAnt DICOM Viewer Desktop... (If nothing opens, run RahatCTScan-Desktop-Setup.exe once on this PC to register the 1-click RadiAnt launcher.)'
+          'Study ready for RadiAnt DICOM Viewer Desktop. If RadiAnt did not pop up automatically, click "Launch RadiAnt Now" (or run RahatCTScan-Desktop-Setup.exe once on this PC).'
         );
       } else {
         setZipError('Could not generate RadiAnt launch link.');
@@ -813,13 +812,39 @@ export default function RadiantDicomViewer({
           <Typography sx={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
             {radiantNotice}
           </Typography>
-          <Button
-            size="small"
-            onClick={() => setRadiantNotice('')}
-            sx={{ minWidth: 'auto', py: 0, px: 0.8, color: '#fde68a', fontSize: '0.7rem', borderRadius: 0 }}
-          >
-            Dismiss
-          </Button>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
+            {radiantProtocolUrl && (
+              <Button
+                size="small"
+                variant="contained"
+                component="a"
+                href={radiantProtocolUrl}
+                startIcon={<LaunchIcon sx={{ fontSize: 14 }} />}
+                sx={{
+                  py: 0.2,
+                  px: 1,
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  borderRadius: 0,
+                  color: '#04121d',
+                  bgcolor: '#facc15',
+                  '&:hover': { bgcolor: '#eab308' },
+                }}
+              >
+                Launch RadiAnt Now
+              </Button>
+            )}
+            <Button
+              size="small"
+              onClick={() => {
+                setRadiantNotice('');
+                setRadiantProtocolUrl('');
+              }}
+              sx={{ minWidth: 'auto', py: 0, px: 0.8, color: '#fde68a', fontSize: '0.7rem', borderRadius: 0 }}
+            >
+              Dismiss
+            </Button>
+          </Stack>
         </Box>
       )}
 

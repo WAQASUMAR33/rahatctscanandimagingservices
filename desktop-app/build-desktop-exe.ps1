@@ -395,6 +395,7 @@ namespace RahatRadiAntLauncher
 
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             activeClient = new WebClient();
+            activeClient.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RahatCTScanLauncher/2.0");
             activeClient.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs ev)
             {
                 double recMb = ev.BytesReceived / 1048576.0;
@@ -484,7 +485,8 @@ namespace RahatRadiAntLauncher
 
         private void LaunchRadiAnt(string radiantExe, string folderPath)
         {
-            ProcessStartInfo psi = new ProcessStartInfo(radiantExe, "-cl \"" + folderPath + "\"");
+            string cleanFolder = folderPath.TrimEnd('\\', '/');
+            ProcessStartInfo psi = new ProcessStartInfo(radiantExe, "-cl -d \"" + cleanFolder + "\"");
             psi.UseShellExecute = false;
             Process.Start(psi);
         }
