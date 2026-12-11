@@ -625,7 +625,7 @@ export default function RadiantDicomViewer({
     // Otherwise generate the complete study ZIP on the server and download automatically
     setPreparingZip(true);
     try {
-      const res = await api.post(`/dicom/studies/${study.id}/zip`);
+      const res = await api.post(`/dicom/studies/${study.id}/zip`, {}, { timeout: 180000 });
       const archive = res.data?.archive;
       if (archive?.id) {
         setGeneratedArchive(archive);

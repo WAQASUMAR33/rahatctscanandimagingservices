@@ -226,6 +226,8 @@ Write-Host "Built Portable App: $portableExe ($([math]::Round((Get-Item $portabl
 # =========================================================================
 $launcherCs = @"
 using System;
+using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -234,11 +236,19 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace RahatRadiAntLauncher
 {
+    public class SliceTask
+    {
+        public string Name;
+        public long Size;
+        public string Url;
+    }
+
     public class LauncherForm : Form
     {
         private Label lblPatient;
@@ -250,17 +260,20 @@ namespace RahatRadiAntLauncher
 
         private readonly string studyId;
         private readonly string patientName;
+        private readonly string manifestUrl;
         private readonly string downloadUrl;
         private readonly string appDataDir;
         private readonly string cacheRoot;
         private readonly string studyDir;
+        private readonly string completeMarkerPath;
         private readonly string zipTempPath;
 
-        public LauncherForm(string studyId, string patientName, string downloadUrl)
+        public LauncherForm(string studyId, string patientName, string manifestUrl, string downloadUrl)
         {
             this.studyId = Sanitize(studyId, "study");
             this.patientName = string.IsNullOrEmpty(patientName) ? ("Study #" + this.studyId) : patientName;
-            this.downloadUrl = downloadUrl;
+            this.manifestUrl = manifestUrl ?? "";
+            this.downloadUrl = downloadUrl ?? "";
 
             appDataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -268,11 +281,12 @@ namespace RahatRadiAntLauncher
             );
             cacheRoot = Path.Combine(appDataDir, "RadiAntCache");
             studyDir = Path.Combine(cacheRoot, "study_" + this.studyId);
+            completeMarkerPath = Path.Combine(studyDir, ".radiant_complete");
             zipTempPath = Path.Combine(cacheRoot, "study_" + this.studyId + "_" + DateTime.Now.Ticks + ".zip");
 
             Text = "Opening Study in RadiAnt DICOM Viewer";
-            Width = 460;
-            Height = 205;
+            Width = 480;
+            Height = 212;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -295,7 +309,7 @@ namespace RahatRadiAntLauncher
             {
                 Text = "Patient / Study: " + this.patientName,
                 Location = new Point(16, 66),
-                Width = 412,
+                Width = 432,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(15, 23, 42)
             };
@@ -305,7 +319,7 @@ namespace RahatRadiAntLauncher
             {
                 Text = "Checking local cache & RadiAnt installation...",
                 Location = new Point(16, 90),
-                Width = 412,
+                Width = 432,
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Segoe UI", 8.6f)
             };
@@ -314,7 +328,7 @@ namespace RahatRadiAntLauncher
             progressBar = new ProgressBar
             {
                 Location = new Point(16, 114),
-                Width = 412,
+                Width = 432,
                 Height = 18,
                 Style = ProgressBarStyle.Marquee
             };
@@ -323,7 +337,7 @@ namespace RahatRadiAntLauncher
             btnCancel = new Button
             {
                 Text = "Cancel",
-                Location = new Point(340, 140),
+                Location = new Point(360, 142),
                 Width = 88,
                 Height = 26,
                 FlatStyle = FlatStyle.Flat
@@ -344,7 +358,7 @@ namespace RahatRadiAntLauncher
             if (IsDisposed) return;
             if (InvokeRequired)
             {
-                try { Invoke(new Action<string, int>(SetStatus), text, percent); } catch { }
+                try { BeginInvoke(new Action<string, int>(SetStatus), text, percent); } catch { }
                 return;
             }
             lblStatus.Text = text;
@@ -377,8 +391,12 @@ namespace RahatRadiAntLauncher
             try { Directory.CreateDirectory(cacheRoot); } catch { }
             CleanupOldCache();
 
-            // Instant launch if already cached locally with .dcm slices!
-            if (Directory.Exists(studyDir) && Directory.GetFiles(studyDir, "*.dcm", SearchOption.AllDirectories).Length > 0)
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            ServicePointManager.DefaultConnectionLimit = 16;
+            ServicePointManager.Expect100Continue = false;
+
+            // Instant launch if already fully cached locally!
+            if (File.Exists(completeMarkerPath) && Directory.Exists(studyDir) && Directory.GetFiles(studyDir, "*.dcm", SearchOption.TopDirectoryOnly).Length > 0)
             {
                 SetStatus("Loaded from local cache — launching RadiAnt DICOM Viewer...", 100);
                 LaunchRadiAnt(radiantExe, studyDir);
@@ -386,16 +404,233 @@ namespace RahatRadiAntLauncher
                 return;
             }
 
-            if (string.IsNullOrEmpty(downloadUrl))
+            if (!string.IsNullOrEmpty(manifestUrl))
             {
-                MessageBox.Show("Missing download URL in rahatradiant:// link.", "Invalid Link", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                BeginParallelManifestDownload(radiantExe);
                 return;
             }
 
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            if (!string.IsNullOrEmpty(downloadUrl))
+            {
+                BeginLegacyZipDownload(radiantExe);
+                return;
+            }
+
+            MessageBox.Show("Missing study manifest or download URL in rahatradiant:// link.", "Invalid Link", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+        }
+
+        private void BeginParallelManifestDownload(string radiantExe)
+        {
+            SetStatus("Fetching CT slice list from server...", -1);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string json;
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Encoding = System.Text.Encoding.UTF8;
+                        wc.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RahatCTScanLauncher/2.1");
+                        json = wc.DownloadString(manifestUrl);
+                    }
+
+                    JavaScriptSerializer ser = new JavaScriptSerializer();
+                    ser.MaxJsonLength = 50 * 1024 * 1024;
+                    Dictionary<string, object> root = ser.DeserializeObject(json) as Dictionary<string, object>;
+                    if (root == null || !root.ContainsKey("files"))
+                    {
+                        throw new Exception("Server returned an empty study manifest.");
+                    }
+
+                    object[] rawFiles = root["files"] as object[];
+                    if (rawFiles == null || rawFiles.Length == 0)
+                    {
+                        throw new Exception("No DICOM (.dcm) files found in this study.");
+                    }
+
+                    Directory.CreateDirectory(studyDir);
+
+                    List<SliceTask> allTasks = new List<SliceTask>(rawFiles.Length);
+                    long totalBytes = 0;
+                    foreach (object item in rawFiles)
+                    {
+                        Dictionary<string, object> m = item as Dictionary<string, object>;
+                        if (m == null) continue;
+                        string name = m.ContainsKey("name") ? Convert.ToString(m["name"]) : "";
+                        string url = m.ContainsKey("url") ? Convert.ToString(m["url"]) : "";
+                        long sz = m.ContainsKey("size") && m["size"] != null ? Convert.ToInt64(m["size"]) : 0;
+                        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(url)) continue;
+                        allTasks.Add(new SliceTask { Name = Path.GetFileName(name), Size = sz, Url = url });
+                        totalBytes += sz;
+                    }
+
+                    int totalCount = allTasks.Count;
+                    int doneCount = 0;
+                    int failedCount = 0;
+                    long doneBytes = 0;
+
+                    ConcurrentQueue<SliceTask> queue = new ConcurrentQueue<SliceTask>();
+                    foreach (SliceTask t in allTasks)
+                    {
+                        string destPath = Path.Combine(studyDir, t.Name);
+                        if (File.Exists(destPath))
+                        {
+                            FileInfo fi = new FileInfo(destPath);
+                            if (fi.Length > 0 && (t.Size <= 0 || fi.Length == t.Size))
+                            {
+                                doneCount++;
+                                doneBytes += fi.Length;
+                                continue;
+                            }
+                        }
+                        queue.Enqueue(t);
+                    }
+
+                    if (queue.IsEmpty && doneCount > 0)
+                    {
+                        try { File.WriteAllText(completeMarkerPath, totalCount.ToString()); } catch { }
+                        SetStatus("Loaded " + doneCount + " CT slices from cache — opening RadiAnt...", 100);
+                        LaunchRadiAnt(radiantExe, studyDir);
+                        try { Invoke(new Action(delegate { Close(); })); } catch { }
+                        return;
+                    }
+
+                    int workerCount = Math.Min(6, Math.Max(1, queue.Count));
+                    CountdownEvent cde = new CountdownEvent(workerCount);
+                    long lastUiTick = 0;
+
+                    Action updateUi = delegate
+                    {
+                        long nowTick = Environment.TickCount;
+                        int curDone = Thread.VolatileRead(ref doneCount);
+                        if (curDone < totalCount && Math.Abs(nowTick - Interlocked.Read(ref lastUiTick)) < 120) return;
+                        Interlocked.Exchange(ref lastUiTick, nowTick);
+                        long curBytes = Interlocked.Read(ref doneBytes);
+                        int pct = totalCount > 0 ? (int)Math.Min(100, (curDone * 100L) / totalCount) : 0;
+                        string msg = string.Format(
+                            "Downloading CT slices: {0} / {1} ({2}%) · {3:F1} MB / {4:F1} MB",
+                            curDone,
+                            totalCount,
+                            pct,
+                            curBytes / 1048576.0,
+                            Math.Max(totalBytes, curBytes) / 1048576.0
+                        );
+                        SetStatus(msg, pct);
+                    };
+
+                    updateUi();
+
+                    for (int w = 0; w < workerCount; w++)
+                    {
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try
+                            {
+                                SliceTask task;
+                                while (!cancelled && queue.TryDequeue(out task))
+                                {
+                                    string destPath = Path.Combine(studyDir, task.Name);
+                                    string partPath = destPath + ".part";
+                                    bool ok = false;
+
+                                    for (int attempt = 1; attempt <= 3 && !cancelled && !ok; attempt++)
+                                    {
+                                        try
+                                        {
+                                            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(task.Url);
+                                            req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RahatCTScanLauncher/2.1";
+                                            req.Timeout = 45000;
+                                            req.ReadWriteTimeout = 45000;
+                                            req.KeepAlive = true;
+
+                                            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                                            using (Stream rs = resp.GetResponseStream())
+                                            using (FileStream fs = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                                            {
+                                                byte[] buf = new byte[65536];
+                                                int read;
+                                                while (!cancelled && (read = rs.Read(buf, 0, buf.Length)) > 0)
+                                                {
+                                                    fs.Write(buf, 0, read);
+                                                }
+                                            }
+
+                                            if (cancelled)
+                                            {
+                                                TryDeleteFile(partPath);
+                                                break;
+                                            }
+
+                                            if (File.Exists(destPath)) File.Delete(destPath);
+                                            File.Move(partPath, destPath);
+                                            long actualLen = new FileInfo(destPath).Length;
+                                            Interlocked.Add(ref doneBytes, actualLen);
+                                            Interlocked.Increment(ref doneCount);
+                                            ok = true;
+                                            updateUi();
+                                        }
+                                        catch
+                                        {
+                                            TryDeleteFile(partPath);
+                                            if (attempt < 3 && !cancelled) Thread.Sleep(400 * attempt);
+                                        }
+                                    }
+
+                                    if (!ok && !cancelled)
+                                    {
+                                        Interlocked.Increment(ref failedCount);
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                cde.Signal();
+                            }
+                        });
+                    }
+
+                    cde.Wait();
+
+                    if (cancelled) return;
+
+                    int finalDone = Thread.VolatileRead(ref doneCount);
+                    int finalFailed = Thread.VolatileRead(ref failedCount);
+
+                    if (finalDone == 0)
+                    {
+                        throw new Exception("Unable to download CT slices from storage. Please check your internet connection and try again.");
+                    }
+
+                    if (finalFailed == 0)
+                    {
+                        try { File.WriteAllText(completeMarkerPath, totalCount.ToString()); } catch { }
+                    }
+
+                    SetStatus("Opening " + finalDone + " CT slices in RadiAnt DICOM Viewer...", 100);
+                    LaunchRadiAnt(radiantExe, studyDir);
+                    try { Invoke(new Action(delegate { Close(); })); } catch { }
+                }
+                catch (Exception ex)
+                {
+                    if (cancelled) return;
+                    try
+                    {
+                        Invoke(new Action(delegate
+                        {
+                            MessageBox.Show("Failed to open CT study in RadiAnt:\n\n" + ex.Message, "RadiAnt Launcher Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            Close();
+                        }));
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        private void BeginLegacyZipDownload(string radiantExe)
+        {
             activeClient = new WebClient();
-            activeClient.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RahatCTScanLauncher/2.0");
+            activeClient.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RahatCTScanLauncher/2.1");
             activeClient.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs ev)
             {
                 double recMb = ev.BytesReceived / 1048576.0;
@@ -438,7 +673,6 @@ namespace RahatRadiAntLauncher
                             foreach (ZipArchiveEntry entry in archive.Entries)
                             {
                                 if (string.IsNullOrEmpty(entry.Name)) continue;
-                                // Skip preview PNGs & JSON manifest so RadiAnt opens clean 16-bit CT DICOM series
                                 if (entry.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
                                     entry.Name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
                                     entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
@@ -463,6 +697,7 @@ namespace RahatRadiAntLauncher
                             return;
                         }
 
+                        try { File.WriteAllText(completeMarkerPath, extracted.ToString()); } catch { }
                         SetStatus("Opening " + extracted + " CT slices in RadiAnt DICOM Viewer...", 100);
                         LaunchRadiAnt(radiantExe, studyDir);
                         Invoke(new Action(delegate { Close(); }));
@@ -633,9 +868,10 @@ namespace RahatRadiAntLauncher
             Dictionary<string, string> q = ParseQuery(args[0]);
             string study = q.ContainsKey("study") ? q["study"] : "study";
             string patient = q.ContainsKey("patient") ? q["patient"] : "";
+            string manifest = q.ContainsKey("manifest") ? q["manifest"] : "";
             string url = q.ContainsKey("url") ? q["url"] : "";
 
-            Application.Run(new LauncherForm(study, patient, url));
+            Application.Run(new LauncherForm(study, patient, manifest, url));
         }
     }
 }
@@ -656,6 +892,7 @@ try {
         /reference:System.Windows.Forms.dll `
         /reference:System.IO.Compression.dll `
         /reference:System.IO.Compression.FileSystem.dll `
+        /reference:System.Web.Extensions.dll `
         $tempLauncherCs
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile RadiAntLauncher.exe" }
 }

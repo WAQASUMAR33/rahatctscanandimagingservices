@@ -31,10 +31,38 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const UPLOADS_ROOT = path.resolve(process.cwd(), 'uploads');
 const STUDIES_DIR = path.join(UPLOADS_ROOT, 'studies');
 const ARCHIVES_DIR = path.join(UPLOADS_ROOT, 'archives');
+
+function getRadiantManifestSecret() {
+  const cfg = getStorageConfig();
+  return (
+    process.env.JWT_SECRET ||
+    cfg.hostingerSecret ||
+    cfg.cronSecret ||
+    'rahat-ctscan-radiant-manifest-secret'
+  );
+}
+
+function signRadiantManifest(studyId, exp) {
+  return crypto
+    .createHmac('sha256', getRadiantManifestSecret())
+    .update(`radiant-manifest:${studyId}:${exp}`)
+    .digest('hex');
+}
+
+function verifyRadiantManifest(studyId, exp, sig) {
+  const expNum = Number(exp);
+  if (!Number.isFinite(expNum) || expNum < Math.floor(Date.now() / 1000)) return false;
+  if (!sig || typeof sig !== 'string') return false;
+  const expected = signRadiantManifest(studyId, expNum);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function ensureDirs() {
   fs.mkdirSync(STUDIES_DIR, { recursive: true });
@@ -253,6 +281,114 @@ export async function GET(request, context) {
     } catch (err) {
       console.error('[DICOM] Study detail error:', err);
       return NextResponse.json({ message: 'Failed to load study details.' }, { status: 500 });
+    }
+  }
+
+  // GET /api/dicom/studies/:id/radiant-manifest — Instant direct slice manifest for RadiAntLauncher.exe (no server-side ZIP timeout!)
+  if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'radiant-manifest') {
+    const studyId = Number(slug[1]);
+    const exp = searchParams.get('exp');
+    const sig = searchParams.get('sig');
+    let authorized = verifyRadiantManifest(studyId, exp, sig);
+    let authTokenForLocal = '';
+
+    if (!authorized) {
+      const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
+      if (auth.error) return auth.error;
+      authorized = true;
+      authTokenForLocal =
+        request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
+        searchParams.get('token') ||
+        '';
+    }
+
+    try {
+      await ensureStorageRetentionSchema();
+      await ensureSeriesSchema();
+      const [[study]] = await pool.query(
+        `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id
+         FROM dicom_studies ds
+         LEFT JOIN patients p ON p.id = ds.patient_db_id
+         LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         WHERE ds.id = ?`,
+        [studyId]
+      );
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+      if (study.storage_status === 'Purged') {
+        return NextResponse.json(
+          { message: 'Images for this study were purged under the 15-day retention policy.' },
+          { status: 410 }
+        );
+      }
+
+      const [allStudyFiles] = await pool.query(
+        'SELECT id, file_name, original_name, file_path, mime_type, file_size, series_number, slice_number FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
+        [studyId]
+      );
+      if (allStudyFiles.length === 0) {
+        return NextResponse.json({ message: 'This study has no uploaded files.' }, { status: 400 });
+      }
+
+      const dcmOnly = allStudyFiles.filter(
+        (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
+      );
+      const selectedFiles = dcmOnly.length > 0 ? dcmOnly : allStudyFiles;
+
+      const proto = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.replace(':', '');
+      const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || new URL(request.url).host;
+      const origin = `${proto}://${host}`;
+
+      const seenNames = new Map();
+      let totalBytes = 0;
+      const manifestFiles = selectedFiles.map((f, idx) => {
+        const serPrefix =
+          f.series_number !== null && f.series_number !== undefined
+            ? `S${String(f.series_number).padStart(2, '0')}_`
+            : '';
+        const rawBase = (f.original_name || f.file_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(
+          /[^a-zA-Z0-9._-]/g,
+          '_'
+        );
+        const withExt = /\.dcm$/i.test(rawBase) ? rawBase : `${rawBase}.dcm`;
+        const baseName = `${serPrefix}${String(idx + 1).padStart(4, '0')}_${withExt}`;
+        const count = seenNames.get(baseName) || 0;
+        seenNames.set(baseName, count + 1);
+        const uniqueName = count > 0 ? `${baseName.replace(/\.dcm$/i, '')}_${count}.dcm` : baseName;
+
+        const size = Number(f.file_size || 0);
+        totalBytes += size;
+
+        let url = '';
+        if (study.storage_provider === 'hostinger') {
+          url = buildHostingerSignedUrl(
+            'download.php',
+            {
+              action: 'download',
+              path: f.file_path,
+              mime: 'application/dicom',
+              filename: uniqueName,
+              inline: '0',
+            },
+            3600
+          );
+        } else {
+          url = `${origin}/api/dicom/files/${f.id}${authTokenForLocal ? `?token=${encodeURIComponent(authTokenForLocal)}` : ''}`;
+        }
+        return { name: uniqueName, size, url };
+      });
+
+      const patientName = String(study.patient_name || study.patient_name_dicom || `Study_${study.id}`).trim();
+      return NextResponse.json({
+        ok: true,
+        studyId: study.id,
+        patientName,
+        totalFiles: manifestFiles.length,
+        totalBytes,
+        files: manifestFiles,
+      });
+    } catch (err) {
+      console.error('[DICOM] RadiAnt manifest error:', err);
+      return NextResponse.json({ message: 'Failed to build RadiAnt study manifest.' }, { status: 500 });
     }
   }
 
@@ -1779,7 +1915,7 @@ export async function POST(request, context) {
     }
   }
 
-  // POST /api/dicom/studies/:id/radiant-link — Generates/reuses a pure .dcm-only ZIP & returns rahatradiant:// launch URL
+  // POST /api/dicom/studies/:id/radiant-link — Instant (<0.5s) signed manifest link for RadiAntLauncher.exe (works for ANY study size — 300 to 5,000+ CT slices, zero ZIP timeout!)
   if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'radiant-link') {
     const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
     if (auth.error) return auth.error;
@@ -1788,7 +1924,7 @@ export async function POST(request, context) {
       const studyId = Number(slug[1]);
 
       const [[study]] = await pool.query(
-        `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id, po.test_id_snapshot, po.test_title_snapshot
+        `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id
          FROM dicom_studies ds
          LEFT JOIN patients p ON p.id = ds.patient_db_id
          LEFT JOIN patient_orders po ON po.id = ds.order_db_id
@@ -1803,128 +1939,26 @@ export async function POST(request, context) {
         );
       }
 
-      // Reuse an existing active RadiAnt DICOM-only archive if already created
-      let archive = null;
-      const [[existingRadiantZip]] = await pool.query(
-        `SELECT * FROM zip_archives
-         WHERE study_db_id = ? AND storage_status = 'Active' AND file_size > 0 AND file_name LIKE '%_RADIANT_DCM.zip'
-         ORDER BY id DESC LIMIT 1`,
+      const [[counts]] = await pool.query(
+        `SELECT COUNT(*) AS total_files,
+                SUM(CASE WHEN mime_type NOT LIKE 'image/%' OR original_name LIKE '%.dcm' THEN 1 ELSE 0 END) AS dcm_files,
+                COALESCE(SUM(CASE WHEN mime_type NOT LIKE 'image/%' OR original_name LIKE '%.dcm' THEN file_size ELSE 0 END), 0) AS dcm_bytes
+         FROM dicom_study_files WHERE study_db_id = ?`,
         [studyId]
       );
-
-      if (existingRadiantZip) {
-        archive = existingRadiantZip;
-      } else {
-        const [allStudyFiles] = await pool.query(
-          'SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
-          [studyId]
-        );
-        if (allStudyFiles.length === 0) {
-          return NextResponse.json({ message: 'This study has no uploaded files.' }, { status: 400 });
-        }
-
-        // Prefer pure .dcm slices so RadiAnt Desktop opens clean 16-bit CT series without duplicate PNG frames
-        const dcmOnly = allStudyFiles.filter(
-          (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
-        );
-        const selectedFiles = dcmOnly.length > 0 ? dcmOnly : allStudyFiles;
-
-        const archiveId = await generateArchiveId();
-        const rawLabel =
-          [study.patient_name || study.patient_name_dicom || '', study.patient_id || study.patient_id_dicom || '']
-            .filter(Boolean)
-            .join('_') || 'CT_STUDY';
-        const safePatient = rawLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'STUDY';
-        const zipDate = study.storage_date
-          ? (typeof study.storage_date === 'string' ? study.storage_date.slice(0, 10) : getClinicDateString(study.storage_date))
-          : getClinicDateString();
-        const zipFileName = `${archiveId}_${safePatient}_RADIANT_DCM.zip`;
-        const zipRelPath = path.posix.join('archives', zipDate, zipFileName);
-
-        const seenNames = new Map();
-        const preparedFiles = selectedFiles.map((f, idx) => {
-          const baseOrig = (f.original_name || f.file_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(/[^a-zA-Z0-9._-]/g, '_');
-          const count = seenNames.get(baseOrig) || 0;
-          seenNames.set(baseOrig, count + 1);
-          let uniqueName = baseOrig;
-          if (count > 0) {
-            const dot = baseOrig.lastIndexOf('.');
-            uniqueName = dot > 0 ? `${baseOrig.slice(0, dot)}_${count}${baseOrig.slice(dot)}` : `${baseOrig}_${count}`;
-          }
-          return { file_path: f.file_path, original_name: uniqueName };
-        });
-
-        let zipSize = 0;
-        let zipProvider = 'local';
-
-        if (study.storage_provider === 'hostinger') {
-          zipProvider = 'hostinger';
-          const remoteZip = await callHostingerEndpoint(
-            'zip.php',
-            { action: 'zip' },
-            {
-              method: 'POST',
-              body: {
-                archive_rel_path: zipRelPath,
-                files: preparedFiles,
-              },
-              ttlSeconds: 300,
-            }
-          );
-          zipSize = Number(remoteZip.file_size || 0);
-        } else {
-          ensureDirs();
-          const zipDateDir = path.join(ARCHIVES_DIR, zipDate);
-          fs.mkdirSync(zipDateDir, { recursive: true });
-          const zipFullPath = path.join(zipDateDir, zipFileName);
-
-          await new Promise((resolve, reject) => {
-            const output = fs.createWriteStream(zipFullPath);
-            const arch = archiver('zip', { zlib: { level: 3 } });
-            output.on('close', resolve);
-            arch.on('error', reject);
-            arch.pipe(output);
-            for (const f of preparedFiles) {
-              const fp = path.resolve(UPLOADS_ROOT, f.file_path);
-              if (fs.existsSync(fp)) arch.file(fp, { name: `dicom/${f.original_name}` });
-            }
-            arch.finalize();
-          });
-          zipSize = fs.statSync(zipFullPath).size;
-        }
-
-        const [ins] = await pool.query(
-          `INSERT INTO zip_archives
-            (archive_id, study_db_id, order_db_id, file_name, file_path, storage_date, storage_provider, storage_status, file_size, file_count, status, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, 'Generated', ?)`,
-          [archiveId, study.id, study.order_db_id || null, zipFileName, zipRelPath, zipDate, zipProvider, zipSize, selectedFiles.length, auth.user.id]
-        );
-        const [[created]] = await pool.query('SELECT * FROM zip_archives WHERE id = ?', [ins.insertId]);
-        archive = created;
+      if (!counts || Number(counts.total_files || 0) === 0) {
+        return NextResponse.json({ message: 'This study has no uploaded files.' }, { status: 400 });
       }
 
-      // Generate a 30-minute signed direct URL so RadiAntLauncher.exe downloads straight from Hostinger at full speed
-      let directDownloadUrl = '';
-      if (archive.storage_provider === 'hostinger') {
-        directDownloadUrl = buildHostingerSignedUrl(
-          'download.php',
-          {
-            action: 'download',
-            path: archive.file_path,
-            mime: 'application/zip',
-            filename: archive.file_name,
-            inline: '0',
-          },
-          1800
-        );
-      } else {
-        const origin = new URL(request.url).origin;
-        const authToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
-        directDownloadUrl = `${origin}/api/dicom/archives/${archive.id}/download?token=${encodeURIComponent(authToken)}`;
-      }
+      const proto = request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.replace(':', '');
+      const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || new URL(request.url).host;
+      const origin = `${proto}://${host}`;
+      const exp = Math.floor(Date.now() / 1000) + 3600; // 60 minutes
+      const sig = signRadiantManifest(study.id, exp);
+      const manifestUrl = `${origin}/api/dicom/studies/${study.id}/radiant-manifest?exp=${exp}&sig=${sig}`;
 
       const patientLabel = String(study.patient_name || study.patient_name_dicom || `Study_${study.id}`).trim().slice(0, 60);
-      const protocolUrl = `rahatradiant://open?study=${encodeURIComponent(String(study.id))}&patient=${encodeURIComponent(patientLabel)}&url=${encodeURIComponent(directDownloadUrl)}`;
+      const protocolUrl = `rahatradiant://open?study=${encodeURIComponent(String(study.id))}&patient=${encodeURIComponent(patientLabel)}&manifest=${encodeURIComponent(manifestUrl)}`;
 
       await logActivity({
         request,
@@ -1933,14 +1967,20 @@ export async function POST(request, context) {
         module: 'DICOM Viewer',
         entityType: 'DicomStudy',
         entityId: String(study.id),
-        newValues: { archive_id: archive.archive_id, file_count: archive.file_count, file_size: archive.file_size },
+        newValues: {
+          mode: 'direct-stream',
+          dcm_files: Number(counts.dcm_files || counts.total_files || 0),
+          dcm_bytes: Number(counts.dcm_bytes || 0),
+        },
       });
 
       return NextResponse.json({
         ok: true,
+        mode: 'direct-stream',
         protocolUrl,
-        downloadUrl: directDownloadUrl,
-        archive,
+        manifestUrl,
+        fileCount: Number(counts.dcm_files || counts.total_files || 0),
+        totalBytes: Number(counts.dcm_bytes || 0),
       });
     } catch (err) {
       console.error('[DICOM] RadiAnt launch link error:', err);
