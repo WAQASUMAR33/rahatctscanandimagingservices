@@ -46,7 +46,13 @@ import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/Edit';
 import AddIcon from '@mui/icons-material/Add';
+import PreviewIcon from '@mui/icons-material/Preview';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import PrintIcon from '@mui/icons-material/Print';
 import api, { getAuthFileUrl } from '@/services/api';
+import { useAuth } from '@/context/AuthContext';
+import { useBranding } from '@/context/BrandingContext';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
@@ -56,6 +62,12 @@ import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import RichTextEditor from '@/components/RichTextEditor';
 import RadiantDicomViewer from '@/components/RadiantDicomViewer';
+import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import {
+  downloadRadiologyReportPdf,
+  openRadiologyReportPdfTab,
+  printRadiologyReportPdf,
+} from '@/lib/pdf/radiologyReportPdf';
 import { CT_FINDINGS_TEMPLATES, stripHtmlToText } from '@/lib/utils/richText';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
@@ -73,6 +85,77 @@ const TEMPLATE_CATEGORIES = [
 
 const DEFAULT_TECHNIQUE =
   'Helical CT scan performed on Hitachi CT Scanner (Japan) with axial and multiplanar reconstructions.';
+
+function RadiologyReportPreviewDialog({ open, onClose, report, isDraft = false }) {
+  const { branding } = useBranding();
+  const [busyPdf, setBusyPdf] = useState(false);
+
+  const runPdf = async (fn) => {
+    if (!report) return;
+    setBusyPdf(true);
+    try {
+      await fn({ branding, report });
+    } finally {
+      setBusyPdf(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth PaperProps={{ sx: { borderRadius: 0 } }}>
+      <DialogTitle sx={{ py: 1.5, borderBottom: '1px solid #e2e8f0' }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+          <Box>
+            <Typography variant="subtitle1" fontWeight={800} sx={{ color: '#07364a' }}>
+              Official A4 Radiology Report Preview — {report?.report_id || 'Draft Preview'}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {report?.patient_name || 'Patient'} · {report?.order_id || '—'} · Exact layout as printed &amp; released to Reception
+            </Typography>
+          </Box>
+          <StatusChip status={report?.status || (isDraft ? 'Draft' : 'Finalized')} />
+        </Stack>
+      </DialogTitle>
+      <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
+        {isDraft && (
+          <Alert severity="info" sx={{ mb: 2, borderRadius: 0 }}>
+            <strong>Live Draft Preview:</strong> Review your formatting, headings, and impression below before saving or finalizing the report.
+          </Alert>
+        )}
+        {report && <PrintableRadiologyReport branding={branding} report={report} />}
+      </DialogContent>
+      <DialogActions sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+        <Button
+          variant="outlined"
+          startIcon={<OpenInNewIcon />}
+          disabled={busyPdf || !report}
+          onClick={() => runPdf(openRadiologyReportPdfTab)}
+          sx={{ borderRadius: 0 }}
+        >
+          Open A4 PDF
+        </Button>
+        <Button
+          variant="outlined"
+          startIcon={<PictureAsPdfIcon />}
+          disabled={busyPdf || !report}
+          onClick={() => runPdf(downloadRadiologyReportPdf)}
+          sx={{ borderRadius: 0 }}
+        >
+          Download PDF
+        </Button>
+        <Button
+          variant="contained"
+          startIcon={<PrintIcon />}
+          disabled={busyPdf || !report}
+          onClick={() => runPdf(printRadiologyReportPdf)}
+          sx={{ borderRadius: 0 }}
+        >
+          Print A4 Report
+        </Button>
+        <Button onClick={onClose} sx={{ borderRadius: 0 }}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 function ReportTemplatesDialog({
   open,
@@ -370,10 +453,12 @@ function ReportTemplatesDialog({
  * Compact Side-by-Side Split Report Editor Panel shown directly alongside RadiantDicomViewer.
  */
 function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOpenTemplates, onSaveAsTemplate, onNotify }) {
+  const { user } = useAuth();
   const [existingReport, setExistingReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [form, setForm] = useState({
     clinical_indication: '',
     technique: DEFAULT_TECHNIQUE,
@@ -483,6 +568,15 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
           </Box>
           <Stack direction="row" spacing={0.75} alignItems="center">
             <StatusChip status={existingReport?.status || study?.scan_status || 'Pending'} />
+            <Tooltip title="Preview Official A4 Report">
+              <IconButton
+                size="small"
+                onClick={() => setPreviewOpen(true)}
+                sx={{ color: '#e0f2fe', borderRadius: 0 }}
+              >
+                <PreviewIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
             {!isLocked && (
               <Tooltip title="Save Current Text as Custom Template">
                 <IconButton
@@ -613,6 +707,33 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
         confirmColor="success"
         onCancel={() => setConfirmFinalize(false)}
         onConfirm={() => handleSave('Finalized')}
+      />
+
+      <RadiologyReportPreviewDialog
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        isDraft={!isLocked}
+        report={{
+          ...(existingReport || {}),
+          report_id: existingReport?.report_id || 'DRAFT-PREVIEW',
+          status: existingReport?.status || 'Draft',
+          order_id: existingReport?.order_id || study?.order_id || '',
+          accession_number: existingReport?.accession_number || study?.accession_number || study?.order_accession || '',
+          patient_id: existingReport?.patient_id || study?.patient_id || study?.patient_id_dicom || '',
+          patient_name: existingReport?.patient_name || study?.patient_name || study?.patient_name_dicom || '',
+          age: existingReport?.age || study?.age || '',
+          gender: existingReport?.gender || study?.gender || '',
+          test_id_snapshot: existingReport?.test_id_snapshot || study?.test_id_snapshot || '',
+          test_title_snapshot: existingReport?.test_title_snapshot || study?.test_title_snapshot || study?.study_description || '',
+          ordered_tests: existingReport?.ordered_tests || study?.ordered_tests || [],
+          radiologist_name: existingReport?.radiologist_name || user?.full_name || 'Consultant Radiologist',
+          clinical_indication: form.clinical_indication,
+          technique: form.technique,
+          findings: form.findings,
+          impression: form.impression,
+          recommendations: form.recommendations,
+          updated_at: existingReport?.finalized_at || existingReport?.updated_at || new Date().toISOString(),
+        }}
       />
     </Box>
   );
@@ -1075,6 +1196,7 @@ export function DicomViewerPage() {
 }
 
 export function ReportEditorPage() {
+  const { user } = useAuth();
   const searchParams = useSearchParams();
   const [orders, setOrders] = useState([]);
   const [selectedOrderId, setSelectedOrderId] = useState(searchParams.get('orderId') || '');
@@ -1088,6 +1210,7 @@ export function ReportEditorPage() {
   });
   const [saving, setSaving] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   // Custom Saved Templates + Side-by-Side Split CT Viewer
@@ -1213,6 +1336,39 @@ export function ReportEditorPage() {
   const isLocked = existingReport?.status === 'Finalized';
   const splitActive = Boolean(showSplitViewer && selectedOrder?.study_db_id);
 
+  const previewReportData = selectedOrder
+    ? {
+        ...(existingReport || {}),
+        report_id: existingReport?.report_id || 'DRAFT-PREVIEW',
+        status: existingReport?.status || 'Draft',
+        order_id: existingReport?.order_id || selectedOrder.order_id || '',
+        receipt_number: existingReport?.receipt_number || selectedOrder.receipt_number || '',
+        accession_number: existingReport?.accession_number || selectedOrder.accession_number || '',
+        patient_id: existingReport?.patient_id || selectedOrder.patient_id || '',
+        patient_name: existingReport?.patient_name || selectedOrder.patient_name || '',
+        guardian_relation: existingReport?.guardian_relation || selectedOrder.guardian_relation || '',
+        guardian_name: existingReport?.guardian_name || selectedOrder.guardian_name || '',
+        age: existingReport?.age || selectedOrder.age || '',
+        gender: existingReport?.gender || selectedOrder.gender || '',
+        phone: existingReport?.phone || selectedOrder.phone || '',
+        cnic_or_id: existingReport?.cnic_or_id || selectedOrder.cnic_or_id || '',
+        address: existingReport?.address || selectedOrder.address || '',
+        referred_by: existingReport?.referred_by || selectedOrder.referred_by || '',
+        clinical_history: existingReport?.clinical_history || selectedOrder.clinical_history || '',
+        test_id_snapshot: existingReport?.test_id_snapshot || selectedOrder.test_id_snapshot || '',
+        test_title_snapshot: existingReport?.test_title_snapshot || selectedOrder.test_title_snapshot || '',
+        ordered_tests: existingReport?.ordered_tests?.length ? existingReport.ordered_tests : selectedOrder.ordered_tests || [],
+        radiologist_name: existingReport?.radiologist_name || user?.full_name || 'Consultant Radiologist',
+        clinical_indication: form.clinical_indication,
+        technique: form.technique,
+        findings: form.findings,
+        impression: form.impression,
+        recommendations: form.recommendations,
+        finalized_at: existingReport?.finalized_at || null,
+        updated_at: existingReport?.updated_at || new Date().toISOString(),
+      }
+    : null;
+
   return (
     <Box>
       <PageHeader
@@ -1220,6 +1376,15 @@ export function ReportEditorPage() {
         subtitle="Author draft findings with Voice Dictation & Custom CT Templates, or inspect scans side-by-side"
         actions={
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button
+              variant="contained"
+              startIcon={<PreviewIcon />}
+              disabled={!selectedOrder}
+              onClick={() => setPreviewOpen(true)}
+              sx={{ borderRadius: 0, fontWeight: 700 }}
+            >
+              Preview Report
+            </Button>
             {selectedOrder?.study_db_id && (
               <Button
                 variant={splitActive ? 'contained' : 'outlined'}
@@ -1381,37 +1546,56 @@ export function ReportEditorPage() {
                     onChange={(val) => setForm((prev) => ({ ...prev, recommendations: val }))}
                   />
                 </Grid>
-                {!isLocked && (
-                  <Grid size={{ xs: 12 }}>
-                    <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-                      <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
-                      <Button
-                        variant="contained"
-                        color="success"
-                        startIcon={<CheckCircleIcon />}
-                        disabled={saving || !selectedOrderId}
-                        onClick={() => {
-                          if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
-                            setSnackbar({
-                              open: true,
-                              message: 'Radiological Findings and Impression are required before finalizing the report.',
-                              severity: 'warning',
-                            });
-                            return;
-                          }
-                          setConfirmFinalize(true);
-                        }}
-                      >
-                        Finalize &amp; Release Report
-                      </Button>
-                    </Stack>
-                  </Grid>
-                )}
+                <Grid size={{ xs: 12 }}>
+                  <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      startIcon={<PreviewIcon />}
+                      disabled={!selectedOrder}
+                      onClick={() => setPreviewOpen(true)}
+                      sx={{ borderRadius: 0 }}
+                    >
+                      Preview A4 Report
+                    </Button>
+                    {!isLocked && (
+                      <>
+                        <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
+                        <Button
+                          variant="contained"
+                          color="success"
+                          startIcon={<CheckCircleIcon />}
+                          disabled={saving || !selectedOrderId}
+                          onClick={() => {
+                            if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                              setSnackbar({
+                                open: true,
+                                message: 'Radiological Findings and Impression are required before finalizing the report.',
+                                severity: 'warning',
+                              });
+                              return;
+                            }
+                            setConfirmFinalize(true);
+                          }}
+                        >
+                          Finalize &amp; Release Report
+                        </Button>
+                      </>
+                    )}
+                  </Stack>
+                </Grid>
               </Grid>
             </CardContent>
           </Card>
         </Grid>
       </Grid>
+
+      <RadiologyReportPreviewDialog
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        isDraft={!isLocked}
+        report={previewReportData}
+      />
 
       <ReportTemplatesDialog
         open={templatesDialogOpen}
