@@ -114,7 +114,7 @@ export async function GET(request, context) {
                 po.scan_status, po.report_collected_at, po.report_collected_by_name, po.created_at AS order_created_at,
                 p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                 rad.full_name AS radiologist_name, rad.user_id AS radiologist_user_id,
-                ds.study_uid
+                ds.study_uid, ds.verification_status AS study_verification_status
          FROM radiology_reports rr
          JOIN patient_orders po ON po.id = rr.order_db_id
          JOIN patients p ON p.id = po.patient_db_id
@@ -236,21 +236,16 @@ export async function POST(request, context) {
       }
 
       const [[existing]] = await pool.query('SELECT * FROM radiology_reports WHERE order_db_id = ?', [order.id]);
+      const wasFinalized = existing?.status === 'Finalized';
       let reportDbId;
       let reportCode;
 
       if (existing) {
-        if (existing.status === 'Finalized') {
-          return NextResponse.json(
-            { message: 'Finalized radiology reports are locked and cannot be overwritten.' },
-            { status: 400 }
-          );
-        }
         await pool.query(
           `UPDATE radiology_reports
            SET study_db_id = ?, radiologist_id = ?, clinical_indication = ?, technique = ?,
                findings = ?, impression = ?, recommendations = ?, status = ?,
-               finalized_at = CASE WHEN ? = 'Finalized' THEN NOW() ELSE finalized_at END
+               finalized_at = CASE WHEN ? = 'Finalized' THEN COALESCE(finalized_at, NOW()) ELSE finalized_at END
            WHERE id = ?`,
           [
             resolvedStudyId,
@@ -299,23 +294,47 @@ export async function POST(request, context) {
            WHERE id = ?`,
           [auth.user.id, order.id]
         );
+      } else if (wasFinalized) {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status = 'Reported' THEN 'Ready for Reporting' ELSE scan_status END
+           WHERE id = ?`,
+          [order.id]
+        );
       } else if (!order.assigned_radiologist_id) {
         await pool.query('UPDATE patient_orders SET assigned_radiologist_id = ? WHERE id = ?', [auth.user.id, order.id]);
       }
 
+      const auditAction = wasFinalized
+        ? status === 'Finalized'
+          ? 'RADIOLOGY_REPORT_AMENDED'
+          : 'RADIOLOGY_REPORT_REOPENED_DRAFT'
+        : status === 'Finalized'
+          ? 'RADIOLOGY_REPORT_FINALIZED'
+          : 'RADIOLOGY_REPORT_DRAFT_SAVED';
+
       await logActivity({
         request,
         user: auth.user,
-        action: status === 'Finalized' ? 'RADIOLOGY_REPORT_FINALIZED' : 'RADIOLOGY_REPORT_DRAFT_SAVED',
+        action: auditAction,
         module: 'Radiology Reporting',
         entityType: 'RadiologyReport',
         entityId: reportCode,
+        oldValues: existing ? { status: existing.status } : null,
         newValues: { order_id: order.order_id, status },
       });
 
       const [[saved]] = await pool.query('SELECT * FROM radiology_reports WHERE id = ?', [reportDbId]);
+      const responseMsg = wasFinalized
+        ? status === 'Finalized'
+          ? `Finalized report ${reportCode} updated and saved successfully.`
+          : `Report ${reportCode} reopened and saved as Draft.`
+        : status === 'Finalized'
+          ? `Report ${reportCode} finalized and released to Reception.`
+          : `Draft report ${reportCode} saved.`;
+
       return NextResponse.json({
-        message: status === 'Finalized' ? `Report ${reportCode} finalized and released to Reception.` : `Draft report ${reportCode} saved.`,
+        message: responseMsg,
         report: saved,
       });
     } catch (err) {

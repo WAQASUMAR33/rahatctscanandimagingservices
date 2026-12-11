@@ -542,7 +542,7 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
     }
   };
 
-  const isLocked = existingReport?.status === 'Finalized';
+  const isFinalized = existingReport?.status === 'Finalized';
 
   return (
     <Box
@@ -577,17 +577,15 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
                 <PreviewIcon fontSize="small" />
               </IconButton>
             </Tooltip>
-            {!isLocked && (
-              <Tooltip title="Save Current Text as Custom Template">
-                <IconButton
-                  size="small"
-                  onClick={() => onSaveAsTemplate?.(form, study?.test_title_snapshot)}
-                  sx={{ color: '#e0f2fe', borderRadius: 0 }}
-                >
-                  <BookmarkAddIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            )}
+            <Tooltip title="Save Current Text as Custom Template">
+              <IconButton
+                size="small"
+                onClick={() => onSaveAsTemplate?.(form, study?.test_title_snapshot)}
+                sx={{ color: '#e0f2fe', borderRadius: 0 }}
+              >
+                <BookmarkAddIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           </Stack>
         </Stack>
       </Box>
@@ -600,16 +598,15 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
           </Typography>
         ) : (
           <Stack spacing={1.75}>
-            {isLocked && (
-              <Alert severity="success" sx={{ py: 0.4 }}>
-                Report <strong>{existingReport.report_id}</strong> is finalized &amp; locked.
+            {isFinalized && (
+              <Alert severity="info" sx={{ py: 0.4 }}>
+                Report <strong>{existingReport.report_id}</strong> is finalized — edits are enabled. Click <strong>Update Finalized Report</strong> to save changes.
               </Alert>
             )}
             <RichTextEditor
               key={`split-${orderId}-ind`}
               compact
               minHeight={58}
-              disabled={isLocked}
               label="Clinical Indication"
               placeholder="Clinical history / reason for CT..."
               value={form.clinical_indication}
@@ -619,7 +616,6 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
               key={`split-${orderId}-tech`}
               compact
               minHeight={58}
-              disabled={isLocked}
               label="Technique"
               value={form.technique}
               onChange={(val) => setForm((p) => ({ ...p, technique: val }))}
@@ -628,7 +624,6 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
               key={`split-${orderId}-find`}
               required
               minHeight={185}
-              disabled={isLocked}
               label="Radiological Findings"
               placeholder="Dictate with mic or type structured CT findings while scrolling slices on the left..."
               templates={CT_FINDINGS_TEMPLATES}
@@ -643,7 +638,6 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
               required
               compact
               minHeight={95}
-              disabled={isLocked}
               label="Impression / Conclusion"
               placeholder="Final diagnostic impression..."
               value={form.impression}
@@ -653,7 +647,6 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
               key={`split-${orderId}-rec`}
               compact
               minHeight={64}
-              disabled={isLocked}
               label="Recommendations"
               placeholder="Optional follow-up or clinical correlation..."
               value={form.recommendations}
@@ -664,46 +657,48 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
       </Box>
 
       {/* Sticky Footer Action Bar */}
-      {!isLocked && (
-        <Box sx={{ px: 1.75, py: 1.2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
-          <Stack direction="row" spacing={1.2} justifyContent="space-between" alignItems="center">
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<SaveIcon />}
-              disabled={saving || loading}
-              onClick={() => handleSave('Draft')}
-              sx={{ borderRadius: 0 }}
-            >
-              Save Draft
-            </Button>
-            <Button
-              size="small"
-              variant="contained"
-              color="success"
-              startIcon={<CheckCircleIcon />}
-              disabled={saving || loading}
-              onClick={() => {
-                if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
-                  onNotify?.('Findings and Impression are required before finalizing.', 'warning');
-                  return;
-                }
-                setConfirmFinalize(true);
-              }}
-              sx={{ borderRadius: 0, fontWeight: 700 }}
-            >
-              Finalize &amp; Release
-            </Button>
-          </Stack>
-        </Box>
-      )}
+      <Box sx={{ px: 1.75, py: 1.2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
+        <Stack direction="row" spacing={1.2} justifyContent="space-between" alignItems="center">
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<SaveIcon />}
+            disabled={saving || loading}
+            onClick={() => handleSave('Draft')}
+            sx={{ borderRadius: 0 }}
+          >
+            Save Draft
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            color="success"
+            startIcon={<CheckCircleIcon />}
+            disabled={saving || loading}
+            onClick={() => {
+              if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                onNotify?.('Findings and Impression are required before saving a finalized report.', 'warning');
+                return;
+              }
+              setConfirmFinalize(true);
+            }}
+            sx={{ borderRadius: 0, fontWeight: 700 }}
+          >
+            {isFinalized ? 'Update Finalized Report' : 'Finalize & Release'}
+          </Button>
+        </Stack>
+      </Box>
 
       <ConfirmDialog
         open={confirmFinalize}
         loading={saving}
-        title="Finalize Radiology Report?"
-        message="Finalizing locks this report against further edits and releases it immediately to Reception for printing and collection."
-        confirmLabel="Sign & Finalize"
+        title={isFinalized ? 'Save Updated Finalized Report?' : 'Finalize Radiology Report?'}
+        message={
+          isFinalized
+            ? 'This will update the finalized radiology report immediately across Reception, Technologist, and Doctor portals.'
+            : 'Finalizing signs this report and releases it immediately to Reception for printing and collection. You can still edit it later if needed.'
+        }
+        confirmLabel={isFinalized ? 'Save Changes' : 'Sign & Finalize'}
         confirmColor="success"
         onCancel={() => setConfirmFinalize(false)}
         onConfirm={() => handleSave('Finalized')}
@@ -712,7 +707,7 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
       <RadiologyReportPreviewDialog
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
-        isDraft={!isLocked}
+        isDraft={!isFinalized}
         report={{
           ...(existingReport || {}),
           report_id: existingReport?.report_id || 'DRAFT-PREVIEW',
@@ -1333,7 +1328,7 @@ export function ReportEditorPage() {
     }
   };
 
-  const isLocked = existingReport?.status === 'Finalized';
+  const isFinalized = existingReport?.status === 'Finalized';
   const splitActive = Boolean(showSplitViewer && selectedOrder?.study_db_id);
 
   const previewReportData = selectedOrder
@@ -1476,13 +1471,18 @@ export function ReportEditorPage() {
                     </Box>
                   )}
                 </Grid>
-                {isLocked && <Grid size={{ xs: 12 }}><Alert severity="success">Report <strong>{existingReport.report_id}</strong> is finalized and locked.</Alert></Grid>}
+                {isFinalized && (
+                  <Grid size={{ xs: 12 }}>
+                    <Alert severity="info">
+                      Report <strong>{existingReport.report_id}</strong> is currently <strong>Finalized</strong>. You can edit any section below and click <strong>Save &amp; Update Finalized Report</strong> (or save as Draft).
+                    </Alert>
+                  </Grid>
+                )}
                 <Grid size={{ xs: 12 }}>
                   <RichTextEditor
                     key={`${selectedOrderId}-indication`}
                     compact
                     minHeight={72}
-                    disabled={isLocked}
                     label="Clinical Indication"
                     placeholder="Enter clinical history, symptoms, or reason for scan..."
                     value={form.clinical_indication}
@@ -1494,7 +1494,6 @@ export function ReportEditorPage() {
                     key={`${selectedOrderId}-technique`}
                     compact
                     minHeight={72}
-                    disabled={isLocked}
                     label="Imaging Technique (Hitachi CT)"
                     placeholder="Enter CT acquisition protocol, contrast details, and reconstructions..."
                     value={form.technique}
@@ -1506,7 +1505,6 @@ export function ReportEditorPage() {
                     key={`${selectedOrderId}-findings`}
                     required
                     minHeight={splitActive ? 190 : 230}
-                    disabled={isLocked}
                     label="Radiological Findings"
                     helperText="Click Voice Dictate to speak findings, or insert a Saved/Standard CT Template"
                     placeholder="Document detailed anatomical findings, measurements, and observations..."
@@ -1526,7 +1524,6 @@ export function ReportEditorPage() {
                     key={`${selectedOrderId}-impression`}
                     required
                     minHeight={125}
-                    disabled={isLocked}
                     label="Impression / Conclusion"
                     helperText="Summarize key diagnostic conclusions clearly (Voice Dictation enabled)"
                     placeholder="Enter numbered or bulleted final diagnostic impression..."
@@ -1539,7 +1536,6 @@ export function ReportEditorPage() {
                     key={`${selectedOrderId}-recommendations`}
                     compact
                     minHeight={85}
-                    disabled={isLocked}
                     label="Recommendations"
                     placeholder="Optional follow-up imaging, clinical correlation, or specialist referral notes..."
                     value={form.recommendations}
@@ -1558,30 +1554,33 @@ export function ReportEditorPage() {
                     >
                       Preview A4 Report
                     </Button>
-                    {!isLocked && (
-                      <>
-                        <Button variant="outlined" startIcon={<SaveIcon />} disabled={saving || !selectedOrderId} onClick={() => handleSave('Draft')}>Save as Draft</Button>
-                        <Button
-                          variant="contained"
-                          color="success"
-                          startIcon={<CheckCircleIcon />}
-                          disabled={saving || !selectedOrderId}
-                          onClick={() => {
-                            if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
-                              setSnackbar({
-                                open: true,
-                                message: 'Radiological Findings and Impression are required before finalizing the report.',
-                                severity: 'warning',
-                              });
-                              return;
-                            }
-                            setConfirmFinalize(true);
-                          }}
-                        >
-                          Finalize &amp; Release Report
-                        </Button>
-                      </>
-                    )}
+                    <Button
+                      variant="outlined"
+                      startIcon={<SaveIcon />}
+                      disabled={saving || !selectedOrderId}
+                      onClick={() => handleSave('Draft')}
+                    >
+                      {isFinalized ? 'Reopen as Draft' : 'Save as Draft'}
+                    </Button>
+                    <Button
+                      variant="contained"
+                      color="success"
+                      startIcon={<CheckCircleIcon />}
+                      disabled={saving || !selectedOrderId}
+                      onClick={() => {
+                        if (!stripHtmlToText(form.findings) || !stripHtmlToText(form.impression)) {
+                          setSnackbar({
+                            open: true,
+                            message: 'Radiological Findings and Impression are required before saving a finalized report.',
+                            severity: 'warning',
+                          });
+                          return;
+                        }
+                        setConfirmFinalize(true);
+                      }}
+                    >
+                      {isFinalized ? 'Save & Update Finalized Report' : 'Finalize & Release Report'}
+                    </Button>
                   </Stack>
                 </Grid>
               </Grid>
@@ -1593,7 +1592,7 @@ export function ReportEditorPage() {
       <RadiologyReportPreviewDialog
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
-        isDraft={!isLocked}
+        isDraft={!isFinalized}
         report={previewReportData}
       />
 
@@ -1602,16 +1601,20 @@ export function ReportEditorPage() {
         onClose={() => setTemplatesDialogOpen(false)}
         templates={customTemplates}
         onRefresh={loadCustomTemplates}
-        onApplyTemplate={isLocked ? null : applyCustomTemplate}
+        onApplyTemplate={applyCustomTemplate}
         initialDraft={templateSeedDraft}
       />
 
       <ConfirmDialog
         open={confirmFinalize}
         loading={saving}
-        title="Finalize Radiology Report?"
-        message="Finalizing locks this report against further edits and releases it immediately to Reception for printing and collection."
-        confirmLabel="Sign & Finalize"
+        title={isFinalized ? 'Save Updated Finalized Report?' : 'Finalize Radiology Report?'}
+        message={
+          isFinalized
+            ? 'This will save your changes to the finalized radiology report and immediately update it across Reception, Technologist, and Doctor portals.'
+            : 'Finalizing signs this report and releases it immediately to Reception for printing and collection. You can still open and edit it later if needed.'
+        }
+        confirmLabel={isFinalized ? 'Save Changes' : 'Sign & Finalize'}
         confirmColor="success"
         onCancel={() => setConfirmFinalize(false)}
         onConfirm={() => handleSave('Finalized')}
@@ -1631,6 +1634,8 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
   const [statusFilter, setStatusFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+
+  const [previewReport, setPreviewReport] = useState(null);
 
   const load = useCallback(async () => {
     const params = {};
@@ -1709,9 +1714,33 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
                       />
                     </TableCell>
                     <TableCell sx={{ maxWidth: 260 }}><Typography variant="caption" noWrap display="block">{stripHtmlToText(r.impression) || '—'}</Typography></TableCell>
-                    <TableCell><StatusChip status={r.status} /></TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <StatusChip status={r.status} />
+                        {r.study_verification_status === 'Rejected' && <StatusChip status="Rejected" />}
+                      </Stack>
+                    </TableCell>
                     <TableCell>{formatDateTime(r.updated_at)}</TableCell>
-                    <TableCell align="right"><Button size="small" variant={r.status === 'Draft' ? 'contained' : 'outlined'} onClick={() => router.push(`/radiologist/report-editor?orderId=${r.order_db_id}`)}>{r.status === 'Draft' ? 'Continue' : 'View'}</Button></TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<PreviewIcon />}
+                          onClick={() => setPreviewReport(r)}
+                        >
+                          Preview
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          startIcon={<EditNoteIcon />}
+                          onClick={() => router.push(`/radiologist/report-editor?orderId=${r.order_db_id}`)}
+                        >
+                          {r.status === 'Draft' ? 'Continue' : 'Edit Report'}
+                        </Button>
+                      </Stack>
+                    </TableCell>
                   </TableRow>
                 ))}
                 {filteredReports.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No reports matching filter.</TableCell></TableRow>}
@@ -1720,6 +1749,13 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
           </TableContainer>
         </CardContent>
       </Card>
+
+      <RadiologyReportPreviewDialog
+        open={Boolean(previewReport)}
+        onClose={() => setPreviewReport(null)}
+        isDraft={previewReport?.status !== 'Finalized'}
+        report={previewReport}
+      />
     </Box>
   );
 }
