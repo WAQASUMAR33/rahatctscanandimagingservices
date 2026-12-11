@@ -51,8 +51,8 @@ export default function AdminSectionPage() {
         return (
           <AdminStaffOversightPage
             roleName="Technician"
-            title="Technician Management"
-            subtitle="Oversight of CT scan technicians and imaging workflow queues"
+            title="Technologist Management"
+            subtitle="Oversight of CT scan technologists and imaging workflow queues"
           />
         );
       case 'radiologists':

@@ -53,7 +53,14 @@ import SearchableSelect from '@/components/SearchableSelect';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatDateTime } from '@/utils/format';
 
-const ROLES = ['Admin', 'Receptionist', 'Technician', 'Radiologist', 'Doctor'];
+const ROLE_OPTIONS = [
+  { value: 'Admin', label: 'Admin' },
+  { value: 'Receptionist', label: 'Receptionist' },
+  { value: 'Technician', label: 'Technologist' },
+  { value: 'Radiologist', label: 'Radiologist' },
+  { value: 'Doctor', label: 'Doctor' },
+];
+const formatRoleName = (role) => (role === 'Technician' ? 'Technologist' : role || '');
 const EMPTY_CREATE_FORM = {
   user_id: '',
   full_name: '',
@@ -325,7 +332,7 @@ export default function UserManagementPage() {
               label="Filter by Role"
               value={roleFilter}
               onChange={(val) => { setRoleFilter(val); setPage(0); }}
-              options={[{ value: 'All', label: 'All Roles' }, ...ROLES.map((r) => ({ value: r, label: r }))]}
+              options={[{ value: 'All', label: 'All Roles' }, ...ROLE_OPTIONS]}
               sx={{ width: { xs: '100%', sm: 175 } }}
             />
             <SearchableSelect
@@ -456,7 +463,7 @@ export default function UserManagementPage() {
                   label="User Role"
                   value={form.role}
                   onChange={(val) => setForm({ ...form, role: val })}
-                  options={ROLES.map((r) => ({ value: r, label: r }))}
+                  options={ROLE_OPTIONS}
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
@@ -532,7 +539,7 @@ export default function UserManagementPage() {
             size="medium"
             value={newRoleValue}
             onChange={(val) => setNewRoleValue(val)}
-            options={ROLES.map((r) => ({ value: r, label: r }))}
+            options={ROLE_OPTIONS}
             sx={{ mt: 1 }}
           />
         </DialogContent>
@@ -564,7 +571,7 @@ export default function UserManagementPage() {
         message={
           toggleTarget?.status === 'Active'
             ? `Deactivating @${toggleTarget?.username} immediately revokes system access and blocks login.`
-            : `Activating @${toggleTarget?.username} restores ${toggleTarget?.role} access.`
+            : `Activating @${toggleTarget?.username} restores ${formatRoleName(toggleTarget?.role)} access.`
         }
         confirmLabel={toggleTarget?.status === 'Active' ? 'Deactivate Account' : 'Activate Account'}
         confirmColor={toggleTarget?.status === 'Active' ? 'warning' : 'success'}

@@ -228,7 +228,7 @@ export async function generateFinancialReportPdfDoc({
   const filterLine =
     filtersSummary.length > 0
       ? filtersSummary.join('   |   ')
-      : 'All Receptionists   |   All Technicians   |   All Radiologists   |   All Referred Doctors   |   All Dates';
+      : 'All Receptionists   |   All Technologists   |   All Radiologists   |   All Referred Doctors   |   All Dates';
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.8);
@@ -393,7 +393,7 @@ export async function generateFinancialReportPdfDoc({
     doc.text('Diagnostic Test(s)', cols.test, y + 5);
     doc.text('Referred Doctor', cols.doctor, y + 5);
     doc.text('Receptionist', cols.rec, y + 5);
-    doc.text('Tech / Radiologist', cols.techRad, y + 5);
+    doc.text('Technologist / Rad', cols.techRad, y + 5);
     doc.text('Gross / Disc', cols.fee, y + 5, { align: 'right' });
     doc.text('Net / Paid', cols.paid, y + 5, { align: 'right' });
     doc.text('Status', cols.status, y + 5, { align: 'right' });

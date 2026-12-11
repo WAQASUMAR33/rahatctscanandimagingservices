@@ -41,7 +41,7 @@ const HIGHLIGHTS = [
   {
     icon: <VerifiedUserIcon sx={{ fontSize: 20, color: '#5eead4' }} />,
     title: 'Strict Role-Based Clinical Portals',
-    desc: 'Dedicated workspaces for Admin, Reception, CT Technician, Radiologist, and Referring Doctors.',
+    desc: 'Dedicated workspaces for Admin, Reception, CT Technologist, Radiologist, and Referring Doctors.',
   },
 ];
 

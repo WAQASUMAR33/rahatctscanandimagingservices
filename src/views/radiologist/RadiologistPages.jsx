@@ -808,7 +808,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
 
   const titles = {
     assigned: ['Assigned Patients', 'Patients assigned directly to you for reporting'],
-    ready: ['Images Ready for Review', 'Studies whose CT images have been verified by Technicians'],
+    ready: ['Images Ready for Review', 'Studies whose CT images have been verified by Technologists'],
     queue: ['Radiology Reporting Queue', 'Review associated Hitachi CT imaging studies and author reports'],
   };
   const [title, subtitle] = titles[mode] || titles.queue;

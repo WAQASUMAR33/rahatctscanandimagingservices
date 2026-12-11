@@ -74,7 +74,7 @@ export function TechnicianDashboardPage() {
   return (
     <Box>
       <PageHeader
-        title="CT Technician Scan Processing Dashboard"
+        title="CT Technologist Scan Processing Dashboard"
         subtitle="Hitachi CT patient verification, scan acquisition, manual/DICOM import, image verification, ZIP packaging & Drive upload"
         actions={
           <>
@@ -308,8 +308,8 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
   };
 
   const titles = {
-    new: ['New Patient List', 'Newly registered patients ready for CT technician verification'],
-    assigned: ['Assigned Patients', 'Scans assigned directly to your technician queue'],
+    new: ['New Patient List', 'Newly registered patients ready for CT technologist verification'],
+    assigned: ['Assigned Patients', 'Scans assigned directly to your technologist queue'],
     pending: ['Pending Scans', 'Patients waiting for Hitachi CT scan acquisition'],
     all: ['Scan Processing & Hitachi CT Workflow', 'Verify patient IDs, perform Hitachi CT scans, and import DICOM/CT images'],
   };
@@ -324,7 +324,7 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
       <Alert severity="info" sx={{ mb: 2 }}>
-        Technician workflow uses registered Patient ID, Accession Number, and Test ID directly from Reception. Financial
+        Technologist workflow uses registered Patient ID, Accession Number, and Test ID directly from Reception. Financial
         billing &amp; radiology report modification are strictly restricted for this role.
       </Alert>
 

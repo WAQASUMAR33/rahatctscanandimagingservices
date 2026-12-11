@@ -42,7 +42,7 @@ export const ROLE_NAVIGATION = {
     { label: 'Test Management', path: '/admin/tests', icon: BiotechIcon },
     { label: 'User Management', path: '/admin/users', icon: ManageAccountsIcon },
     { label: 'Reception Management', path: '/admin/reception', icon: SupportAgentIcon },
-    { label: 'Technician Management', path: '/admin/technicians', icon: EngineeringIcon },
+    { label: 'Technologist Management', path: '/admin/technicians', icon: EngineeringIcon },
     { label: 'Radiologist Management', path: '/admin/radiologists', icon: MedicalInformationIcon },
     { label: 'Referred Doctors', path: '/admin/referred-doctors', icon: LocalHospitalIcon },
     { label: 'DICOM Management', path: '/admin/dicom', icon: RouterIcon },

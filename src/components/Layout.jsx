@@ -125,6 +125,7 @@ export default function Layout({ children }) {
   const navItems = useMemo(() => ROLE_NAVIGATION[user?.role] || [], [user?.role]);
   const activeNav = navItems.find((item) => item.path === pathname);
   const roleAccent = ROLE_ACCENTS[user?.role] || ROLE_ACCENTS.Admin;
+  const displayRole = user?.role === 'Technician' ? 'Technologist' : user?.role || '';
 
   const filteredQuickNav = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
@@ -241,7 +242,7 @@ export default function Layout({ children }) {
               fontSize: '0.67rem',
             }}
           >
-            {user?.role} Portal
+            {displayRole} Portal
           </Typography>
           <Box
             sx={{
@@ -460,7 +461,7 @@ export default function Layout({ children }) {
               </Typography>
             </Box>
             <Chip
-              label={`${user?.role}`}
+              label={displayRole}
               size="small"
               sx={{
                 display: { xs: 'none', md: 'inline-flex' },

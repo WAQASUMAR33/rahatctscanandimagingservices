@@ -135,7 +135,7 @@ export function AdminFinancialsPage() {
     })),
   ];
   const technicianOptions = [
-    { value: 'All', label: 'All Technicians' },
+    { value: 'All', label: 'All Technologists' },
     ...(filterOptions.technicians || []).map((u) => ({
       value: String(u.id),
       label: u.full_name,
@@ -223,7 +223,7 @@ export function AdminFinancialsPage() {
     }
     if (technicianId !== 'All') {
       const opt = technicianOptions.find((o) => o.value === technicianId);
-      parts.push(`Technician: ${opt?.label || technicianId}`);
+      parts.push(`Technologist: ${opt?.label || technicianId}`);
     }
     if (radiologistId !== 'All') {
       const opt = radiologistOptions.find((o) => o.value === radiologistId);
@@ -393,7 +393,7 @@ export function AdminFinancialsPage() {
             <Grid size={{ xs: 12, sm: 6, md: 3 }}>
               <SearchableSelect
                 size="small"
-                label="Technician"
+                label="Technologist"
                 value={technicianId}
                 onChange={(val) => setTechnicianId(String(val || 'All'))}
                 options={technicianOptions}
@@ -595,7 +595,7 @@ export function AdminFinancialsPage() {
                       <TableCell>Patient</TableCell>
                       <TableCell>Diagnostic Test</TableCell>
                       <TableCell>Referred Doctor</TableCell>
-                      <TableCell>Receptionist / Tech / Rad</TableCell>
+                      <TableCell>Receptionist / Technologist / Rad</TableCell>
                       <TableCell align="right">Fee / Disc</TableCell>
                       <TableCell align="right">Net / Paid</TableCell>
                       <TableCell>Status</TableCell>
@@ -630,7 +630,7 @@ export function AdminFinancialsPage() {
                             <strong>Rec:</strong> {t.registered_by_name || '—'}
                           </Typography>
                           <Typography variant="caption" display="block" color="text.secondary">
-                            <strong>Tech:</strong> {t.technician_name || '—'} · <strong>Rad:</strong> {t.radiologist_name || '—'}
+                            <strong>Technologist:</strong> {t.technician_name || '—'} · <strong>Rad:</strong> {t.radiologist_name || '—'}
                           </Typography>
                         </TableCell>
                         <TableCell align="right">
@@ -833,7 +833,7 @@ export function AdminActivityLogsPage() {
                 { value: 'All', label: 'All Roles' },
                 { value: 'Admin', label: 'Admin' },
                 { value: 'Receptionist', label: 'Receptionist' },
-                { value: 'Technician', label: 'Technician' },
+                { value: 'Technician', label: 'Technologist' },
                 { value: 'Radiologist', label: 'Radiologist' },
                 { value: 'Doctor', label: 'Doctor' },
               ]}
@@ -965,7 +965,7 @@ export function AdminStaffOversightPage({ roleName, title, subtitle }) {
           <PatientFilterBar
             search={search}
             onSearchChange={setSearch}
-            searchPlaceholder="Search patient name, Patient ID, Order ID, Technician, Radiologist, or test..."
+            searchPlaceholder="Search patient name, Patient ID, Order ID, Technologist, Radiologist, or test..."
             selectFilters={[
               {
                 key: 'scan_status',
@@ -984,7 +984,7 @@ export function AdminStaffOversightPage({ roleName, title, subtitle }) {
           />
           <TableContainer>
             <Table size="small">
-              <TableHead><TableRow><TableCell>Order ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Technician</TableCell><TableCell>Radiologist</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>Order ID</TableCell><TableCell>Patient</TableCell><TableCell>Test</TableCell><TableCell>Technologist</TableCell><TableCell>Radiologist</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
               <TableBody>
                 {filteredOrders.map((o) => (
                   <TableRow key={o.id}>

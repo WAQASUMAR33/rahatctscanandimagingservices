@@ -588,8 +588,8 @@ export function RegisterPatientPage() {
                     <Grid size={{ xs: 12, sm: 6 }}>
                       <SearchableSelect
                         clearable
-                        label="Assign CT Technician (Optional)"
-                        placeholder="Search technician..."
+                        label="Assign CT Technologist (Optional)"
+                        placeholder="Search technologist..."
                         value={form.assigned_technician_id}
                         onChange={(val) => setForm({ ...form, assigned_technician_id: val })}
                         options={[
@@ -1189,7 +1189,7 @@ export function PatientListPage() {
                   </Typography>
                 </Grid>
                 <Grid size={{ xs: 12, sm: 4 }}>
-                  <Typography variant="caption" color="text.secondary">CT Technician</Typography>
+                  <Typography variant="caption" color="text.secondary">CT Technologist</Typography>
                   <Typography variant="body2">
                     {selectedPatient.technician_name || 'Unassigned'}
                   </Typography>

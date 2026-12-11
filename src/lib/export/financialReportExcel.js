@@ -39,7 +39,7 @@ export async function downloadFinancialReportExcel({
   const transactions = Array.isArray(data?.recentTransactions) ? data.recentTransactions : [];
   const generatedAt = formatExcelDate(new Date());
   const filtersLabel =
-    filtersSummary.length > 0 ? filtersSummary.join(' | ') : 'All Receptionists, Technicians, Radiologists, Referred Doctors & Dates';
+    filtersSummary.length > 0 ? filtersSummary.join(' | ') : 'All Receptionists, Technologists, Radiologists, Referred Doctors & Dates';
 
   const txHeaders = [
     '#',
@@ -51,7 +51,7 @@ export async function downloadFinancialReportExcel({
     'Diagnostic Test(s)',
     'Referred Doctor',
     'Receptionist',
-    'Technician',
+    'Technologist',
     'Radiologist',
     'Payment Method',
     'Payment Status',

@@ -68,6 +68,7 @@ export default function StatusChip({ status, size = 'small' }) {
   const toneKey = STATUS_TONE_MAP[status] || 'neutral';
   const style = TONE_STYLES[toneKey];
   const shouldPulse = LIVE_PULSE_STATUSES.has(status);
+  const displayLabel = status === 'Technician' ? 'Technologist' : status || '—';
 
   return (
     <Chip
@@ -85,7 +86,7 @@ export default function StatusChip({ status, size = 'small' }) {
               flexShrink: 0,
             }}
           />
-          <span>{status || '—'}</span>
+          <span>{displayLabel}</span>
         </Box>
       }
       sx={{
