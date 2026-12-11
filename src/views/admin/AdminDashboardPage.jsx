@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   CardContent,
   CircularProgress,
   Grid2 as Grid,
+  Snackbar,
   Table,
   TableBody,
   TableCell,
@@ -25,11 +26,13 @@ import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import RouterIcon from '@mui/icons-material/Router';
 import DescriptionIcon from '@mui/icons-material/Description';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import DeletePatientDialog from '@/components/DeletePatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useBranding } from '@/context/BrandingContext';
 import { formatCurrency, formatDateTime } from '@/utils/format';
@@ -45,26 +48,40 @@ export default function AdminDashboardPage() {
   const [patientDateTo, setPatientDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingPatient, setDeletingPatient] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const [sumRes, ordRes] = await Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]);
+      setData(sumRes.data);
+      setRecentOrders(ordRes.data.orders || []);
+      setError('');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load dashboard metrics.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
-    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')])
-      .then(([sumRes, ordRes]) => {
-        if (mounted) {
-          setData(sumRes.data);
-          setRecentOrders(ordRes.data.orders || []);
-        }
-      })
-      .catch((err) => {
-        if (mounted) setError(err.response?.data?.message || 'Failed to load dashboard metrics.');
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const handleDeletePatient = async (patientDbId) => {
+    setDeletingPatient(true);
+    try {
+      const res = await api.delete(`/patients/${patientDbId}`);
+      setSnackbar({ open: true, message: res.data.message || 'Patient record deleted.', severity: 'success' });
+      setDeleteTarget(null);
+      loadDashboard();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to delete patient record.', severity: 'error' });
+    } finally {
+      setDeletingPatient(false);
+    }
+  };
 
   const filteredOrders = filterPatientRecords(
     recentOrders,
@@ -341,6 +358,7 @@ export default function AdminDashboardPage() {
                       <TableCell>Status</TableCell>
                       <TableCell align="right">Net / Paid</TableCell>
                       <TableCell>Registered</TableCell>
+                      <TableCell align="right">Action</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -364,11 +382,30 @@ export default function AdminDashboardPage() {
                           {formatCurrency(o.net_fee)} / {formatCurrency(o.amount_paid)}
                         </TableCell>
                         <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                        <TableCell align="right">
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={<DeleteOutlineIcon />}
+                            onClick={() =>
+                              setDeleteTarget({
+                                dbId: o.patient_db_id,
+                                patient_id: o.patient_id,
+                                full_name: o.patient_name,
+                                phone: o.phone,
+                                order_id: o.order_id,
+                              })
+                            }
+                          >
+                            Delete
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                     {filteredOrders.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                        <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
                           No patients match the selected filters.
                         </TableCell>
                       </TableRow>
@@ -428,6 +465,16 @@ export default function AdminDashboardPage() {
           </Card>
         </>
       )}
+      <DeletePatientDialog
+        patient={deleteTarget}
+        deleting={deletingPatient}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeletePatient}
+      />
+
+      <Snackbar open={snackbar.open} autoHideDuration={4500} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }

@@ -721,3 +721,119 @@ export async function PATCH(request, context) {
 
   return NextResponse.json({ message: 'Not found.' }, { status: 404 });
 }
+
+export async function DELETE(request, context) {
+  const { slug = [] } = await context.params;
+
+  // DELETE /api/patients/:id — ADMIN ONLY: permanently delete patient record & linked orders/reports
+  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+
+    const patientDbId = Number(slug[0]);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [[patient]] = await connection.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      if (!patient) {
+        await connection.rollback();
+        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
+      }
+
+      const [orders] = await connection.query(
+        'SELECT id, order_id, receipt_number FROM patient_orders WHERE patient_db_id = ?',
+        [patientDbId]
+      );
+      const orderIds = orders.map((o) => o.id);
+
+      let reportsDeleted = 0;
+      let studiesUnlinked = 0;
+
+      // Unlink any attached DICOM studies cleanly (reverts them to Unmatched without corrupting CT image storage)
+      if (orderIds.length > 0) {
+        const orderPlaceholders = orderIds.map(() => '?').join(', ');
+        const [unlinkRes] = await connection.query(
+          `UPDATE dicom_studies
+           SET patient_db_id = NULL, order_db_id = NULL, match_status = 'Unmatched'
+           WHERE patient_db_id = ? OR order_db_id IN (${orderPlaceholders})`,
+          [patientDbId, ...orderIds]
+        );
+        studiesUnlinked = unlinkRes.affectedRows || 0;
+
+        await connection.query(
+          `UPDATE zip_archives SET order_db_id = NULL WHERE order_db_id IN (${orderPlaceholders})`,
+          orderIds
+        );
+        await connection.query(
+          `UPDATE drive_uploads SET order_db_id = NULL WHERE order_db_id IN (${orderPlaceholders})`,
+          orderIds
+        );
+
+        const [repDel] = await connection.query(
+          `DELETE FROM radiology_reports WHERE order_db_id IN (${orderPlaceholders})`,
+          orderIds
+        );
+        reportsDeleted = repDel.affectedRows || 0;
+
+        await connection.query(
+          `DELETE FROM patient_order_tests WHERE order_db_id IN (${orderPlaceholders})`,
+          orderIds
+        );
+        await connection.query(
+          `DELETE FROM patient_orders WHERE id IN (${orderPlaceholders})`,
+          orderIds
+        );
+      } else {
+        const [unlinkRes] = await connection.query(
+          `UPDATE dicom_studies
+           SET patient_db_id = NULL, order_db_id = NULL, match_status = 'Unmatched'
+           WHERE patient_db_id = ?`,
+          [patientDbId]
+        );
+        studiesUnlinked = unlinkRes.affectedRows || 0;
+      }
+
+      await connection.query('DELETE FROM patients WHERE id = ?', [patientDbId]);
+      await connection.commit();
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'PATIENT_RECORD_DELETED',
+        module: 'Patient Management',
+        entityType: 'Patient',
+        entityId: patient.patient_id,
+        oldValues: {
+          id: patient.id,
+          patient_id: patient.patient_id,
+          full_name: patient.full_name,
+          phone: patient.phone,
+          orders_deleted: orderIds.length,
+          reports_deleted: reportsDeleted,
+          studies_unlinked: studiesUnlinked,
+        },
+      });
+
+      return NextResponse.json({
+        message: `Patient ${patient.full_name} (${patient.patient_id}) deleted permanently (${orderIds.length} order(s), ${reportsDeleted} report(s) removed).`,
+        deleted: {
+          id: patient.id,
+          patient_id: patient.patient_id,
+          full_name: patient.full_name,
+          orders_deleted: orderIds.length,
+          reports_deleted: reportsDeleted,
+          studies_unlinked: studiesUnlinked,
+        },
+      });
+    } catch (err) {
+      await connection.rollback();
+      console.error('[Patients] Delete error:', err);
+      return NextResponse.json({ message: 'Failed to delete patient record.' }, { status: 500 });
+    } finally {
+      connection.release();
+    }
+  }
+
+  return NextResponse.json({ message: 'Not found.' }, { status: 404 });
+}

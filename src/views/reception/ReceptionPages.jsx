@@ -41,6 +41,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import EditIcon from '@mui/icons-material/Edit';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -57,6 +58,7 @@ import SearchableMultiSelect from '@/components/SearchableMultiSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import DeletePatientDialog from '@/components/DeletePatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -835,6 +837,8 @@ export function RegisterPatientPage() {
 }
 
 export function PatientListPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'Admin';
   const [patients, setPatients] = useState([]);
   const [stats, setStats] = useState({ totalPatients: 0, waitingCount: 0, preparedCount: 0, receivedCount: 0 });
   const [total, setTotal] = useState(0);
@@ -846,8 +850,25 @@ export function PatientListPage() {
   const [editTarget, setEditTarget] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingPatient, setDeletingPatient] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const debouncedSearch = useDebounce(search, 250);
+
+  const handleDeletePatient = async (patientDbId) => {
+    setDeletingPatient(true);
+    try {
+      const res = await api.delete(`/patients/${patientDbId}`);
+      setSnackbar({ open: true, message: res.data.message || 'Patient record deleted.', severity: 'success' });
+      setDeleteTarget(null);
+      setSelectedPatient(null);
+      load();
+    } catch (err) {
+      setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to delete patient record.', severity: 'error' });
+    } finally {
+      setDeletingPatient(false);
+    }
+  };
 
   const openEditPatient = (p) => {
     setEditTarget(p);
@@ -1095,7 +1116,7 @@ export function PatientListPage() {
                       </Typography>
                     </TableCell>
                     <TableCell align="right">
-                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
                         <Button
                           size="small"
                           variant="outlined"
@@ -1112,6 +1133,17 @@ export function PatientListPage() {
                         >
                           Details
                         </Button>
+                        {isAdmin && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={<DeleteOutlineIcon />}
+                            onClick={() => setDeleteTarget(p)}
+                          >
+                            Delete
+                          </Button>
+                        )}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -1451,6 +1483,13 @@ export function PatientListPage() {
           </DialogActions>
         </Box>
       </Dialog>
+
+      <DeletePatientDialog
+        patient={deleteTarget}
+        deleting={deletingPatient}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeletePatient}
+      />
 
       <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
         <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
