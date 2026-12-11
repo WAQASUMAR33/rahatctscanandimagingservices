@@ -74,6 +74,7 @@ export const ROLE_NAVIGATION = {
     { label: 'Scan Processing', path: '/technician/scan-processing', icon: ScannerIcon },
     { label: 'DICOM Studies', path: '/technician/dicom-studies', icon: RouterIcon },
     { label: 'Image Verification', path: '/technician/image-verification', icon: VerifiedIcon },
+    { label: 'Completed Reports', path: '/technician/completed-reports', icon: TaskAltIcon },
     { label: 'ZIP Archive Management', path: '/technician/zip-archives', icon: FolderZipIcon },
     { label: 'Google Drive Uploads', path: '/technician/drive-uploads', icon: CloudUploadIcon },
     { label: 'Upload History', path: '/technician/upload-history', icon: HistoryIcon },

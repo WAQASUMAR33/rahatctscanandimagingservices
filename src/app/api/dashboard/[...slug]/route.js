@@ -132,6 +132,7 @@ export async function GET(request, context) {
           pendingVerification: studiesCount.pendingVerification || 0,
           zipArchives: archivesCount.total || 0,
           driveUploads: uploadsCount.completed || 0,
+          completedReports: reportsCount.finalizedCount || 0,
         });
       }
 

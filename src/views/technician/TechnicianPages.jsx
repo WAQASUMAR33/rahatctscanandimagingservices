@@ -19,13 +19,16 @@ import {
   Select,
   Snackbar,
   Stack,
+  Tab,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
+  Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import ScannerIcon from '@mui/icons-material/Scanner';
@@ -35,35 +38,279 @@ import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import DownloadIcon from '@mui/icons-material/Download';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import CancelIcon from '@mui/icons-material/Cancel';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LinkIcon from '@mui/icons-material/Link';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import PrintIcon from '@mui/icons-material/Print';
+import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import api, { getAuthFileUrl } from '@/services/api';
+import { useBranding } from '@/context/BrandingContext';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
+import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
+import {
+  downloadRadiologyReportPdf,
+  openRadiologyReportPdfTab,
+  printRadiologyReportPdf,
+} from '@/lib/pdf/radiologyReportPdf';
 import { formatBytes, formatDateTime } from '@/utils/format';
+
+function CompletedReportsTablePanel({
+  reports = [],
+  branding = {},
+  onReload,
+  onNotify,
+  compactTitle = '',
+}) {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [radiologistFilter, setRadiologistFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [viewReport, setViewReport] = useState(null);
+  const [printingId, setPrintingId] = useState(null);
+
+  const filteredReports = filterPatientRecords(
+    reports,
+    {
+      search,
+      dateFrom,
+      dateTo,
+      selects: { effective_status: statusFilter, radiologist_name: radiologistFilter },
+    },
+    {
+      getDateValue: (r) => r.finalized_at || r.updated_at || r.created_at,
+      selectGetters: {
+        effective_status: (r) => (r.scan_status === 'Collected' ? 'Collected' : r.status),
+      },
+    }
+  );
+
+  const handlePrint = async (report) => {
+    if (!report) return;
+    setPrintingId(report.id);
+    try {
+      await api.post(`/reports/${report.id}/print`);
+      await printRadiologyReportPdf({ branding, report });
+      if (onReload) onReload();
+    } catch (err) {
+      if (onNotify) {
+        onNotify({
+          open: true,
+          message: err.response?.data?.message || 'Unable to print finalized report.',
+          severity: 'error',
+        });
+      }
+    } finally {
+      setPrintingId(null);
+    }
+  };
+
+  return (
+    <>
+      {compactTitle && (
+        <Typography variant="h6" gutterBottom>
+          {compactTitle}
+        </Typography>
+      )}
+      <PatientFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search patient name, Patient ID, Order ID, Report ID, or test..."
+        selectFilters={[
+          {
+            key: 'effective_status',
+            label: 'Report Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'All', label: 'All Statuses' },
+              { value: 'Finalized', label: 'Finalized' },
+              { value: 'Collected', label: 'Collected' },
+            ],
+            md: 2,
+          },
+          {
+            key: 'radiologist_name',
+            label: 'Radiologist',
+            value: radiologistFilter,
+            onChange: setRadiologistFilter,
+            options: buildUniqueOptions(reports, 'radiologist_name', 'All Radiologists'),
+            md: 2,
+          },
+        ]}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateFromChange={setDateFrom}
+        onDateToChange={setDateTo}
+        totalCount={reports.length}
+        filteredCount={filteredReports.length}
+      />
+      <TableContainer>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>Report ID</TableCell>
+              <TableCell>Patient &amp; Order</TableCell>
+              <TableCell>Test</TableCell>
+              <TableCell>Radiologist</TableCell>
+              <TableCell>Status</TableCell>
+              <TableCell>Finalized / Prints</TableCell>
+              <TableCell align="right">Actions</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {filteredReports.map((r) => (
+              <TableRow key={r.id} hover>
+                <TableCell>
+                  <strong>{r.report_id}</strong>
+                </TableCell>
+                <TableCell>
+                  <Typography variant="body2" fontWeight={700}>
+                    {r.patient_name} ({r.patient_id})
+                  </Typography>
+                  {r.guardian_name && (
+                    <Typography variant="caption" display="block" color="text.secondary">
+                      {[r.guardian_relation, r.guardian_name].filter(Boolean).join(' ')}
+                    </Typography>
+                  )}
+                  <Typography variant="caption" display="block" color="text.secondary">
+                    {r.order_id}
+                  </Typography>
+                </TableCell>
+                <TableCell>
+                  <OrderedTestsList
+                    orderedTests={r.ordered_tests}
+                    fallbackTitle={r.test_title_snapshot}
+                    fallbackIds={r.test_id_snapshot}
+                    compact
+                  />
+                </TableCell>
+                <TableCell>{r.radiologist_name || '—'}</TableCell>
+                <TableCell>
+                  <StatusChip status={r.scan_status === 'Collected' ? 'Collected' : r.status} />
+                </TableCell>
+                <TableCell>
+                  <Typography variant="caption" display="block">
+                    {formatDateTime(r.finalized_at || r.updated_at)}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Prints: {r.printed_count || 0}
+                  </Typography>
+                </TableCell>
+                <TableCell align="right">
+                  <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<VisibilityIcon />}
+                      onClick={() => setViewReport(r)}
+                    >
+                      Preview
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<PrintIcon />}
+                      disabled={printingId === r.id}
+                      onClick={() => handlePrint(r)}
+                    >
+                      {printingId === r.id ? 'Printing...' : 'Print'}
+                    </Button>
+                  </Stack>
+                </TableCell>
+              </TableRow>
+            ))}
+            {filteredReports.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                  No completed reports matching filter.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="lg" fullWidth>
+        <DialogTitle className="no-print">
+          Official A4 Radiology Report — {viewReport?.report_id}
+        </DialogTitle>
+        <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
+          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
+        </DialogContent>
+        <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          {viewReport?.status === 'Finalized' && (
+            <>
+              <Button
+                variant="outlined"
+                startIcon={<OpenInNewIcon />}
+                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport })}
+              >
+                Open A4 PDF
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<PictureAsPdfIcon />}
+                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport })}
+              >
+                Download PDF
+              </Button>
+              <Button
+                variant="contained"
+                startIcon={<PrintIcon />}
+                disabled={printingId === viewReport.id}
+                onClick={() => handlePrint(viewReport)}
+              >
+                {printingId === viewReport.id ? 'Printing...' : 'Print A4 Report'}
+              </Button>
+            </>
+          )}
+          <Button variant="outlined" color="inherit" onClick={() => setViewReport(null)}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
+  );
+}
 
 export function TechnicianDashboardPage() {
   const router = useRouter();
+  const { branding } = useBranding();
   const [data, setData] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [activeTab, setActiveTab] = useState(0);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const loadDashboard = useCallback(async () => {
+    const [sumRes, ordRes, repRes] = await Promise.all([
+      api.get('/dashboard/summary'),
+      api.get('/patients/orders'),
+      api.get('/reports'),
+    ]);
+    setData(sumRes.data);
+    setOrders(ordRes.data.orders || []);
+    setReports(repRes.data.reports || []);
+  }, []);
 
   useEffect(() => {
-    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]).then(([sumRes, ordRes]) => {
-      setData(sumRes.data);
-      setOrders(ordRes.data.orders || []);
-    });
-  }, []);
+    loadDashboard();
+  }, [loadDashboard]);
 
   const filteredOrders = filterPatientRecords(
     orders,
@@ -75,88 +322,185 @@ export function TechnicianDashboardPage() {
     <Box>
       <PageHeader
         title="CT Technologist Scan Processing Dashboard"
-        subtitle="Hitachi CT patient verification, scan acquisition, manual/DICOM import, image verification, ZIP packaging & Drive upload"
+        subtitle="Hitachi CT patient verification, scan acquisition, DICOM study verification, completed reports preview/printing & Drive upload"
         actions={
           <>
             <Button variant="contained" onClick={() => router.push('/technician/scan-processing')}>Open Scan Queue</Button>
             <Button variant="outlined" onClick={() => router.push('/technician/dicom-studies')}>DICOM Studies</Button>
+            <Button variant="outlined" color="success" startIcon={<TaskAltIcon />} onClick={() => router.push('/technician/completed-reports')}>
+              Completed Reports
+            </Button>
           </>
         }
       />
       {data && (
-        <Grid container spacing={2.5} sx={{ mb: 3 }}>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} onClick={() => router.push('/technician/pending-scans')} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" onClick={() => router.push('/technician/image-verification')} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" onClick={() => router.push('/technician/zip-archives')} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="success.main" onClick={() => router.push('/technician/drive-uploads')} /></Grid>
+        <Grid container columns={{ xs: 12, sm: 12, md: 10 }} spacing={2.2} sx={{ mb: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} onClick={() => router.push('/technician/pending-scans')} />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" onClick={() => router.push('/technician/image-verification')} />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StatCard title="Completed Reports" value={data.completedReports ?? reports.length} subtitle="Preview & print A4" icon={<TaskAltIcon />} color="success.main" onClick={() => setActiveTab(1)} />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" onClick={() => router.push('/technician/zip-archives')} />
+          </Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+            <StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="info.main" onClick={() => router.push('/technician/drive-uploads')} />
+          </Grid>
         </Grid>
       )}
 
       <Card>
+        <Box sx={{ borderBottom: '1px solid #e2e8f0', px: 2 }}>
+          <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ minHeight: 46 }}>
+            <Tab label={`Patient Scan Queue (${orders.length})`} sx={{ fontWeight: 700, textTransform: 'none' }} />
+            <Tab label={`Completed Reports (${reports.length})`} sx={{ fontWeight: 700, textTransform: 'none' }} />
+          </Tabs>
+        </Box>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Patient Scan Queue</Typography>
-          <PatientFilterBar
-            search={search}
-            onSearchChange={setSearch}
-            searchPlaceholder="Filter patients by name, Patient ID, Order ID, Accession #, or test..."
-            selectFilters={[
-              {
-                key: 'scan_status',
-                label: 'Scan Status',
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
-              },
-              {
-                key: 'priority',
-                label: 'Priority',
-                value: priorityFilter,
-                onChange: setPriorityFilter,
-                options: [
-                  { value: 'All', label: 'All Priorities' },
-                  { value: 'STAT', label: 'STAT' },
-                  { value: 'Urgent', label: 'Urgent' },
-                  { value: 'Routine', label: 'Routine' },
-                ],
-                md: 2,
-              },
-            ]}
-            dateFrom={dateFrom}
-            dateTo={dateTo}
-            onDateFromChange={setDateFrom}
-            onDateToChange={setDateTo}
-            totalCount={orders.length}
-            filteredCount={filteredOrders.length}
-          />
-          <TableContainer>
-            <Table size="small">
-              <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Registered</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
-              <TableBody>
-                {filteredOrders.slice(0, 15).map((o) => (
-                  <TableRow key={o.id} hover>
-                    <TableCell>
-                      <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
-                      <Typography variant="caption" color="text.secondary">{o.order_id} · ACC: {o.accession_number}</Typography>
-                    </TableCell>
-                    <TableCell>
-                      <OrderedTestsList orderedTests={o.ordered_tests} fallbackTitle={o.test_title_snapshot} fallbackIds={o.test_id_snapshot} compact />
-                    </TableCell>
-                    <TableCell><StatusChip status={o.priority} /></TableCell>
-                    <TableCell><StatusChip status={o.scan_status} /></TableCell>
-                    <TableCell>{formatDateTime(o.created_at)}</TableCell>
-                    <TableCell align="right">
-                      <Button size="small" variant="outlined" onClick={() => router.push('/technician/scan-processing')}>Process</Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {filteredOrders.length === 0 && (
-                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patients in scan queue.</TableCell></TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </TableContainer>
+          {activeTab === 0 ? (
+            <>
+              <Typography variant="h6" gutterBottom>Patient Scan Queue</Typography>
+              <PatientFilterBar
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Filter patients by name, Patient ID, Order ID, Accession #, or test..."
+                selectFilters={[
+                  {
+                    key: 'scan_status',
+                    label: 'Scan Status',
+                    value: statusFilter,
+                    onChange: setStatusFilter,
+                    options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+                  },
+                  {
+                    key: 'priority',
+                    label: 'Priority',
+                    value: priorityFilter,
+                    onChange: setPriorityFilter,
+                    options: [
+                      { value: 'All', label: 'All Priorities' },
+                      { value: 'STAT', label: 'STAT' },
+                      { value: 'Urgent', label: 'Urgent' },
+                      { value: 'Routine', label: 'Routine' },
+                    ],
+                    md: 2,
+                  },
+                ]}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onDateFromChange={setDateFrom}
+                onDateToChange={setDateTo}
+                totalCount={orders.length}
+                filteredCount={filteredOrders.length}
+              />
+              <TableContainer>
+                <Table size="small">
+                  <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Registered</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {filteredOrders.slice(0, 15).map((o) => (
+                      <TableRow key={o.id} hover>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
+                          <Typography variant="caption" color="text.secondary">{o.order_id} · ACC: {o.accession_number}</Typography>
+                        </TableCell>
+                        <TableCell>
+                          <OrderedTestsList orderedTests={o.ordered_tests} fallbackTitle={o.test_title_snapshot} fallbackIds={o.test_id_snapshot} compact />
+                        </TableCell>
+                        <TableCell><StatusChip status={o.priority} /></TableCell>
+                        <TableCell><StatusChip status={o.scan_status} /></TableCell>
+                        <TableCell>{formatDateTime(o.created_at)}</TableCell>
+                        <TableCell align="right">
+                          <Button size="small" variant="outlined" onClick={() => router.push('/technician/scan-processing')}>Process</Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {filteredOrders.length === 0 && (
+                      <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patients in scan queue.</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </>
+          ) : (
+            <CompletedReportsTablePanel
+              reports={reports}
+              branding={branding}
+              onReload={loadDashboard}
+              onNotify={setSnackbar}
+              compactTitle="Completed Radiology Reports"
+            />
+          )}
         </CardContent>
       </Card>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
+    </Box>
+  );
+}
+
+export function TechnicianCompletedReportsPage() {
+  const { branding } = useBranding();
+  const [reports, setReports] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  const loadReports = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await api.get('/reports');
+      setReports(res.data.reports || []);
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err.response?.data?.message || 'Failed to load completed reports.',
+        severity: 'error',
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadReports();
+  }, [loadReports]);
+
+  return (
+    <Box>
+      <PageHeader
+        title="Completed Reports"
+        subtitle="View, preview, download, and print finalized CT radiology reports"
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<RefreshIcon />}
+            disabled={refreshing}
+            onClick={loadReports}
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </Button>
+        }
+      />
+      <Card>
+        <CardContent>
+          <CompletedReportsTablePanel
+            reports={reports}
+            branding={branding}
+            onReload={loadReports}
+            onNotify={setSnackbar}
+          />
+        </CardContent>
+      </Card>
+
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }
@@ -473,6 +817,9 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [previewStudy, setPreviewStudy] = useState(null);
   const [previewPage, setPreviewPage] = useState(0);
   const [previewImagesOnly, setPreviewImagesOnly] = useState(true);
+  const [rejectStudy, setRejectStudy] = useState(null);
+  const [rejectNotes, setRejectNotes] = useState('');
+  const [verifyingId, setVerifyingId] = useState(null);
   const [search, setSearch] = useState('');
   const [matchFilter, setMatchFilter] = useState('All');
   const [verifyFilter, setVerifyFilter] = useState('All');
@@ -540,14 +887,22 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
     setPreviewStudy(res.data);
   };
 
-  const handleVerify = async (studyId, status) => {
+  const handleVerify = async (studyId, status, notes = '') => {
+    setVerifyingId(studyId);
     try {
-      const res = await api.patch(`/dicom/studies/${studyId}/verify`, { verification_status: status });
+      const res = await api.patch(`/dicom/studies/${studyId}/verify`, {
+        verification_status: status,
+        verification_notes: notes,
+      });
       setSnackbar({ open: true, message: res.data.message, severity: 'success' });
       setPreviewStudy(null);
+      setRejectStudy(null);
+      setRejectNotes('');
       load();
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Verification failed.', severity: 'error' });
+    } finally {
+      setVerifyingId(null);
     }
   };
 
@@ -747,7 +1102,24 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                     </TableCell>
                     <TableCell><StatusChip status={s.source_type} /> ({s.instance_count})</TableCell>
                     <TableCell><StatusChip status={s.match_status} /></TableCell>
-                    <TableCell><StatusChip status={s.verification_status} /></TableCell>
+                    <TableCell>
+                      <StatusChip status={s.verification_status} />
+                      {s.verified_by_name && (
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.4 }}>
+                          by {s.verified_by_name}
+                        </Typography>
+                      )}
+                      {s.verification_notes && (
+                        <Typography
+                          variant="caption"
+                          color={s.verification_status === 'Rejected' ? 'error.main' : 'text.secondary'}
+                          display="block"
+                          sx={{ maxWidth: 180 }}
+                        >
+                          {s.verification_notes}
+                        </Typography>
+                      )}
+                    </TableCell>
                     <TableCell>{s.archive_id ? `${s.archive_id} ${s.drive_upload_status ? `(${s.drive_upload_status})` : ''}` : '—'}</TableCell>
                     <TableCell align="right">
                       {s.storage_status === 'Purged' ? (
@@ -760,8 +1132,42 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                             </Button>
                           )}
                           <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
-                          {s.match_status === 'Matched' && s.verification_status !== 'Verified' && (
-                            <Button size="small" variant="contained" color="success" onClick={() => handleVerify(s.id, 'Verified')}>Verify</Button>
+                          {s.verification_status !== 'Verified' && (
+                            <Tooltip
+                              title={
+                                s.match_status !== 'Matched'
+                                  ? 'Link study to a registered patient first before verifying'
+                                  : 'Verify study images as quality-approved'
+                              }
+                            >
+                              <span>
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  color="success"
+                                  startIcon={<CheckCircleIcon />}
+                                  disabled={s.match_status !== 'Matched' || verifyingId === s.id}
+                                  onClick={() => handleVerify(s.id, 'Verified')}
+                                >
+                                  Verify
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          )}
+                          {s.verification_status !== 'Rejected' && (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="error"
+                              startIcon={<CancelIcon />}
+                              disabled={verifyingId === s.id}
+                              onClick={() => {
+                                setRejectStudy(s);
+                                setRejectNotes(s.verification_notes || '');
+                              }}
+                            >
+                              Reject
+                            </Button>
                           )}
                           {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
                         </Stack>
@@ -846,12 +1252,68 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
               Link to Patient First
             </Button>
           )}
-          {previewStudy?.study && previewStudy.study.match_status === 'Matched' && (
-            <>
-              <Button color="error" onClick={() => handleVerify(previewStudy.study.id, 'Rejected')}>Reject</Button>
-              <Button variant="contained" color="success" onClick={() => handleVerify(previewStudy.study.id, 'Verified')}>Verify Images</Button>
-            </>
+          {previewStudy?.study && previewStudy.study.verification_status !== 'Rejected' && (
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<CancelIcon />}
+              disabled={verifyingId === previewStudy.study.id}
+              onClick={() => {
+                const st = previewStudy.study;
+                setPreviewStudy(null);
+                setRejectStudy(st);
+                setRejectNotes(st.verification_notes || '');
+              }}
+            >
+              Reject
+            </Button>
           )}
+          {previewStudy?.study && previewStudy.study.match_status === 'Matched' && previewStudy.study.verification_status !== 'Verified' && (
+            <Button
+              variant="contained"
+              color="success"
+              startIcon={<CheckCircleIcon />}
+              disabled={verifyingId === previewStudy.study.id}
+              onClick={() => handleVerify(previewStudy.study.id, 'Verified')}
+            >
+              Verify Images
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(rejectStudy)} onClose={() => setRejectStudy(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Reject DICOM Study</DialogTitle>
+        <DialogContent dividers>
+          {rejectStudy && (
+            <Stack spacing={2}>
+              <Alert severity="warning">
+                Mark study for <strong>{rejectStudy.patient_name || rejectStudy.patient_name_dicom || 'Unmatched Study'}</strong>{' '}
+                ({rejectStudy.order_id || rejectStudy.patient_id_dicom || 'Unlinked'}) as <strong>Rejected</strong>?
+              </Alert>
+              <TextField
+                fullWidth
+                multiline
+                minRows={3}
+                label="Rejection Reason / Quality Notes (Optional)"
+                placeholder="e.g., Motion artifact, incomplete CT slices, wrong scan protocol, repeat scan needed..."
+                value={rejectNotes}
+                onChange={(e) => setRejectNotes(e.target.value)}
+              />
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRejectStudy(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            color="error"
+            startIcon={<CancelIcon />}
+            disabled={!rejectStudy || verifyingId === rejectStudy?.id}
+            onClick={() => handleVerify(rejectStudy.id, 'Rejected', rejectNotes)}
+          >
+            {verifyingId === rejectStudy?.id ? 'Rejecting...' : 'Confirm Reject'}
+          </Button>
         </DialogActions>
       </Dialog>
 

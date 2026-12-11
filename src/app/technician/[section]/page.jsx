@@ -12,6 +12,7 @@ const loading = () => <SectionSkeleton />;
 const TechnicianDashboardPage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianDashboardPage), { loading });
 const TechnicianWorkflowPage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianWorkflowPage), { loading });
 const TechnicianDicomStudiesPage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianDicomStudiesPage), { loading });
+const TechnicianCompletedReportsPage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianCompletedReportsPage), { loading });
 const TechnicianArchivesDrivePage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianArchivesDrivePage), { loading });
 
 export default function TechnicianSectionPage() {
@@ -34,6 +35,8 @@ export default function TechnicianSectionPage() {
         return <TechnicianDicomStudiesPage mode="studies" />;
       case 'image-verification':
         return <TechnicianDicomStudiesPage mode="verify" />;
+      case 'completed-reports':
+        return <TechnicianCompletedReportsPage />;
       case 'zip-archives':
         return <TechnicianArchivesDrivePage mode="archives" />;
       case 'drive-uploads':

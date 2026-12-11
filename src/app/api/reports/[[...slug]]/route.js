@@ -45,7 +45,7 @@ export async function GET(request, context) {
 
   // GET /api/reports/by-order/:orderId
   if (slug.length === 2 && slug[0] === 'by-order') {
-    const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist']);
+    const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist', 'Technician']);
     if (auth.error) return auth.error;
     try {
       await ensurePatientGuardianSchema();
@@ -65,7 +65,7 @@ export async function GET(request, context) {
         [orderId]
       );
       if (!report) return NextResponse.json({ report: null });
-      if (auth.user.role === 'Receptionist' && report.status !== 'Finalized') {
+      if (['Receptionist', 'Technician'].includes(auth.user.role) && report.status !== 'Finalized') {
         return NextResponse.json({ message: 'Draft reports are restricted to Radiologists.' }, { status: 403 });
       }
       await attachOrderTests([report], 'order_db_id', {
@@ -80,7 +80,7 @@ export async function GET(request, context) {
 
   // GET /api/reports
   if (slug.length === 0) {
-    const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist']);
+    const auth = await requireAuth(request, ['Admin', 'Radiologist', 'Receptionist', 'Technician']);
     if (auth.error) return auth.error;
     try {
       await ensurePatientGuardianSchema();
@@ -91,7 +91,7 @@ export async function GET(request, context) {
       const where = [];
       const params = [];
 
-      if (role === 'Receptionist') {
+      if (role === 'Receptionist' || role === 'Technician') {
         where.push("rr.status = 'Finalized'");
       } else if (status && ['Draft', 'Finalized'].includes(status)) {
         where.push('rr.status = ?');
@@ -326,7 +326,7 @@ export async function POST(request, context) {
 
   // POST /api/reports/:id/print
   if (slug.length === 2 && slug[1] === 'print') {
-    const auth = await requireAuth(request, ['Admin', 'Receptionist', 'Radiologist']);
+    const auth = await requireAuth(request, ['Admin', 'Receptionist', 'Radiologist', 'Technician']);
     if (auth.error) return auth.error;
     try {
       const id = Number(slug[0]);

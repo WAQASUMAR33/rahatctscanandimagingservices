@@ -2122,6 +2122,13 @@ export async function PATCH(request, context) {
            WHERE id = ?`,
           [study.order_db_id]
         );
+      } else if (study.order_db_id && verification_status === 'Rejected') {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = CASE WHEN scan_status = 'Images Verified' THEN 'Scan Completed' ELSE scan_status END
+           WHERE id = ?`,
+          [study.order_db_id]
+        );
       }
 
       await logActivity({
@@ -2131,7 +2138,10 @@ export async function PATCH(request, context) {
         module: 'Image Verification',
         entityType: 'DicomStudy',
         entityId: study.study_uid,
-        newValues: { verification_status },
+        newValues: {
+          verification_status,
+          verification_notes: String(verification_notes || '').trim() || null,
+        },
       });
 
       return NextResponse.json({ message: `Study marked as ${verification_status}.` });
