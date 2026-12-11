@@ -1779,6 +1779,175 @@ export async function POST(request, context) {
     }
   }
 
+  // POST /api/dicom/studies/:id/radiant-link — Generates/reuses a pure .dcm-only ZIP & returns rahatradiant:// launch URL
+  if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'radiant-link') {
+    const auth = await requireAuth(request, ['Admin', 'Technician', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureStorageRetentionSchema();
+      const studyId = Number(slug[1]);
+
+      const [[study]] = await pool.query(
+        `SELECT ds.*, p.patient_id, p.full_name AS patient_name, po.order_id, po.test_id_snapshot, po.test_title_snapshot
+         FROM dicom_studies ds
+         LEFT JOIN patients p ON p.id = ds.patient_db_id
+         LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         WHERE ds.id = ?`,
+        [studyId]
+      );
+      if (!study) return NextResponse.json({ message: 'DICOM study not found.' }, { status: 404 });
+      if (study.storage_status === 'Purged') {
+        return NextResponse.json(
+          { message: 'Images for this study were purged under the 15-day retention policy.' },
+          { status: 410 }
+        );
+      }
+
+      // Reuse an existing active RadiAnt DICOM-only archive if already created
+      let archive = null;
+      const [[existingRadiantZip]] = await pool.query(
+        `SELECT * FROM zip_archives
+         WHERE study_db_id = ? AND storage_status = 'Active' AND file_size > 0 AND file_name LIKE '%_RADIANT_DCM.zip'
+         ORDER BY id DESC LIMIT 1`,
+        [studyId]
+      );
+
+      if (existingRadiantZip) {
+        archive = existingRadiantZip;
+      } else {
+        const [allStudyFiles] = await pool.query(
+          'SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
+          [studyId]
+        );
+        if (allStudyFiles.length === 0) {
+          return NextResponse.json({ message: 'This study has no uploaded files.' }, { status: 400 });
+        }
+
+        // Prefer pure .dcm slices so RadiAnt Desktop opens clean 16-bit CT series without duplicate PNG frames
+        const dcmOnly = allStudyFiles.filter(
+          (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
+        );
+        const selectedFiles = dcmOnly.length > 0 ? dcmOnly : allStudyFiles;
+
+        const archiveId = await generateArchiveId();
+        const rawLabel =
+          [study.patient_name || study.patient_name_dicom || '', study.patient_id || study.patient_id_dicom || '']
+            .filter(Boolean)
+            .join('_') || 'CT_STUDY';
+        const safePatient = rawLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'STUDY';
+        const zipDate = study.storage_date
+          ? (typeof study.storage_date === 'string' ? study.storage_date.slice(0, 10) : getClinicDateString(study.storage_date))
+          : getClinicDateString();
+        const zipFileName = `${archiveId}_${safePatient}_RADIANT_DCM.zip`;
+        const zipRelPath = path.posix.join('archives', zipDate, zipFileName);
+
+        const seenNames = new Map();
+        const preparedFiles = selectedFiles.map((f, idx) => {
+          const baseOrig = (f.original_name || f.file_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(/[^a-zA-Z0-9._-]/g, '_');
+          const count = seenNames.get(baseOrig) || 0;
+          seenNames.set(baseOrig, count + 1);
+          let uniqueName = baseOrig;
+          if (count > 0) {
+            const dot = baseOrig.lastIndexOf('.');
+            uniqueName = dot > 0 ? `${baseOrig.slice(0, dot)}_${count}${baseOrig.slice(dot)}` : `${baseOrig}_${count}`;
+          }
+          return { file_path: f.file_path, original_name: uniqueName };
+        });
+
+        let zipSize = 0;
+        let zipProvider = 'local';
+
+        if (study.storage_provider === 'hostinger') {
+          zipProvider = 'hostinger';
+          const remoteZip = await callHostingerEndpoint(
+            'zip.php',
+            { action: 'zip' },
+            {
+              method: 'POST',
+              body: {
+                archive_rel_path: zipRelPath,
+                files: preparedFiles,
+              },
+              ttlSeconds: 300,
+            }
+          );
+          zipSize = Number(remoteZip.file_size || 0);
+        } else {
+          ensureDirs();
+          const zipDateDir = path.join(ARCHIVES_DIR, zipDate);
+          fs.mkdirSync(zipDateDir, { recursive: true });
+          const zipFullPath = path.join(zipDateDir, zipFileName);
+
+          await new Promise((resolve, reject) => {
+            const output = fs.createWriteStream(zipFullPath);
+            const arch = archiver('zip', { zlib: { level: 3 } });
+            output.on('close', resolve);
+            arch.on('error', reject);
+            arch.pipe(output);
+            for (const f of preparedFiles) {
+              const fp = path.resolve(UPLOADS_ROOT, f.file_path);
+              if (fs.existsSync(fp)) arch.file(fp, { name: `dicom/${f.original_name}` });
+            }
+            arch.finalize();
+          });
+          zipSize = fs.statSync(zipFullPath).size;
+        }
+
+        const [ins] = await pool.query(
+          `INSERT INTO zip_archives
+            (archive_id, study_db_id, order_db_id, file_name, file_path, storage_date, storage_provider, storage_status, file_size, file_count, status, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', ?, ?, 'Generated', ?)`,
+          [archiveId, study.id, study.order_db_id || null, zipFileName, zipRelPath, zipDate, zipProvider, zipSize, selectedFiles.length, auth.user.id]
+        );
+        const [[created]] = await pool.query('SELECT * FROM zip_archives WHERE id = ?', [ins.insertId]);
+        archive = created;
+      }
+
+      // Generate a 30-minute signed direct URL so RadiAntLauncher.exe downloads straight from Hostinger at full speed
+      let directDownloadUrl = '';
+      if (archive.storage_provider === 'hostinger') {
+        directDownloadUrl = buildHostingerSignedUrl(
+          'download.php',
+          {
+            action: 'download',
+            path: archive.file_path,
+            mime: 'application/zip',
+            filename: archive.file_name,
+            inline: '0',
+          },
+          1800
+        );
+      } else {
+        const origin = new URL(request.url).origin;
+        const authToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
+        directDownloadUrl = `${origin}/api/dicom/archives/${archive.id}/download?token=${encodeURIComponent(authToken)}`;
+      }
+
+      const patientLabel = String(study.patient_name || study.patient_name_dicom || `Study_${study.id}`).trim().slice(0, 60);
+      const protocolUrl = `rahatradiant://open?study=${encodeURIComponent(String(study.id))}&patient=${encodeURIComponent(patientLabel)}&url=${encodeURIComponent(directDownloadUrl)}`;
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'RADIANT_DESKTOP_LAUNCH',
+        module: 'DICOM Viewer',
+        entityType: 'DicomStudy',
+        entityId: String(study.id),
+        newValues: { archive_id: archive.archive_id, file_count: archive.file_count, file_size: archive.file_size },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        protocolUrl,
+        downloadUrl: directDownloadUrl,
+        archive,
+      });
+    } catch (err) {
+      console.error('[DICOM] RadiAnt launch link error:', err);
+      return NextResponse.json({ message: err.message || 'Failed to prepare study for RadiAnt Desktop.' }, { status: 500 });
+    }
+  }
+
   // POST /api/dicom/archives/:id/upload-drive
   if (slug.length === 3 && slug[0] === 'archives' && slug[2] === 'upload-drive') {
     const auth = await requireAuth(request, ['Admin', 'Technician']);

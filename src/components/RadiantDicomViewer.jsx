@@ -45,6 +45,7 @@ import KeyboardIcon from '@mui/icons-material/Keyboard';
 import NavigateBeforeIcon from '@mui/icons-material/NavigateBefore';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import HdIcon from '@mui/icons-material/Hd';
+import LaunchIcon from '@mui/icons-material/Launch';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useBranding } from '@/context/BrandingContext';
 import { formatBytes, formatDateTime } from '@/utils/format';
@@ -225,6 +226,8 @@ export default function RadiantDicomViewer({
   const [preparingZip, setPreparingZip] = useState(false);
   const [generatedArchive, setGeneratedArchive] = useState(null);
   const [zipError, setZipError] = useState('');
+  const [launchingRadiant, setLaunchingRadiant] = useState(false);
+  const [radiantNotice, setRadiantNotice] = useState('');
 
   const files = useMemo(() => {
     if (selectedSeriesKey === 'ALL' || seriesList.length <= 1) return baseFiles;
@@ -331,6 +334,7 @@ export default function RadiantDicomViewer({
     setFovCalibrated(false);
     setGeneratedArchive(null);
     setZipError('');
+    setRadiantNotice('');
     huCacheRef.current.clear();
   }, [study?.id]);
 
@@ -580,6 +584,35 @@ export default function RadiantDicomViewer({
   const latestArchive = generatedArchive || archives.find((a) => a.storage_status !== 'Purged') || null;
   const activePresetObj = CT_WINDOW_PRESETS.find((p) => p.id === activeVp.preset) || null;
 
+  const handleOpenInRadiant = async () => {
+    if (!study?.id || study.storage_status === 'Purged' || launchingRadiant) return;
+    setLaunchingRadiant(true);
+    setRadiantNotice('');
+    setZipError('');
+    try {
+      const res = await api.post(`/dicom/studies/${study.id}/radiant-link`);
+      const protocolUrl = res.data?.protocolUrl;
+      if (protocolUrl) {
+        // Trigger registered Windows protocol handler (rahatradiant://) to open study in RadiAnt Desktop
+        const link = document.createElement('a');
+        link.href = protocolUrl;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setRadiantNotice(
+          'Launching RadiAnt DICOM Viewer Desktop... (If nothing opens, run RahatCTScan-Desktop-Setup.exe once on this PC to register the 1-click RadiAnt launcher.)'
+        );
+      } else {
+        setZipError('Could not generate RadiAnt launch link.');
+      }
+    } catch (err) {
+      setZipError(err.response?.data?.message || 'Failed to prepare study for RadiAnt Desktop.');
+    } finally {
+      setLaunchingRadiant(false);
+    }
+  };
+
   const handleDownloadStudyZip = async () => {
     if (!study?.id || study.storage_status === 'Purged' || preparingZip) return;
     setZipError('');
@@ -688,6 +721,39 @@ export default function RadiantDicomViewer({
           )}
           {study && allFiles.length > 0 && study.storage_status !== 'Purged' && (
             <Tooltip
+              title="Open pure 16-bit CT .dcm series directly in RadiAnt DICOM Viewer Desktop (3D / MPR / VR)"
+              arrow
+            >
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={launchingRadiant}
+                  startIcon={
+                    launchingRadiant ? (
+                      <CircularProgress size={14} sx={{ color: '#0f172a' }} />
+                    ) : (
+                      <LaunchIcon sx={{ fontSize: 16 }} />
+                    )
+                  }
+                  onClick={handleOpenInRadiant}
+                  sx={{
+                    borderRadius: 0,
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    color: '#04121d',
+                    bgcolor: '#facc15',
+                    '&:hover': { bgcolor: '#eab308' },
+                    '&.Mui-disabled': { color: '#475569', bgcolor: '#1e293b' },
+                  }}
+                >
+                  {launchingRadiant ? 'Preparing RadiAnt...' : 'Open in RadiAnt'}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+          {study && allFiles.length > 0 && study.storage_status !== 'Purged' && (
+            <Tooltip
               title={
                 zipError
                   ? zipError
@@ -729,6 +795,33 @@ export default function RadiantDicomViewer({
           {headerRight}
         </Stack>
       </Box>
+
+      {/* Optional RadiAnt Launch Helper Notice */}
+      {radiantNotice && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 0.65,
+            bgcolor: 'rgba(250, 204, 21, 0.12)',
+            borderBottom: '1px solid rgba(250, 204, 21, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1.5,
+          }}
+        >
+          <Typography sx={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
+            {radiantNotice}
+          </Typography>
+          <Button
+            size="small"
+            onClick={() => setRadiantNotice('')}
+            sx={{ minWidth: 'auto', py: 0, px: 0.8, color: '#fde68a', fontSize: '0.7rem', borderRadius: 0 }}
+          >
+            Dismiss
+          </Button>
+        </Box>
+      )}
 
       {/* RadiAnt-Style Primary PACS Diagnostic Toolbar */}
       <Box

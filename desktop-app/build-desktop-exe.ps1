@@ -1,11 +1,9 @@
 ﻿<#
-  Builds TWO ultra-lightweight native Windows .exe files for
+  Builds THREE ultra-lightweight native Windows .exe files for
   Rahat CT Scan & Imaging Services (https://rahatctscanandimagingservices.vercel.app/):
     1. desktop-app\RahatCTScan.exe               — Portable standalone desktop app
-    2. desktop-app\RahatCTScan-Desktop-Setup.exe — 1-Click Windows installer (Desktop + Start Menu shortcuts)
-
-  Uses the custom logo at desktop-app\app-logo.png for both the Windows .exe icon
-  and the Setup Installer window banner.
+    2. desktop-app\RadiAntLauncher.exe           — 1-Click rahatradiant:// protocol helper (auto-downloads .dcm & opens RadiAnt Desktop)
+    3. desktop-app\RahatCTScan-Desktop-Setup.exe — 1-Click Windows installer (Desktop + Start Menu + rahatradiant:// protocol)
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +14,7 @@ $logoUrl = 'https://rahatctscanandimagingservices.vercel.app/api/branding/logo'
 $appUrl = 'https://rahatctscanandimagingservices.vercel.app/'
 $icoPath = Join-Path $appDir 'rahat-ct.ico'
 $portableExe = Join-Path $appDir 'RahatCTScan.exe'
+$launcherExe = Join-Path $appDir 'RadiAntLauncher.exe'
 $installerExe = Join-Path $appDir 'RahatCTScan-Desktop-Setup.exe'
 
 $csc = Get-ChildItem 'C:\Windows\Microsoft.NET\Framework64' -Recurse -Filter 'csc.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1
@@ -70,7 +69,6 @@ function New-SquarePngBytes([System.Drawing.Image]$img, [int]$size) {
     return ,$out
 }
 
-# Build PNG-in-ICO containing 32px, 48px, 64px, and 128px frames + 56px banner PNG for Setup UI
 $bannerPngBytes = New-SquarePngBytes $srcImg 56
 $bannerPngB64 = [Convert]::ToBase64String($bannerPngBytes)
 
@@ -85,9 +83,9 @@ $srcStream.Dispose()
 
 $icoStream = New-Object System.IO.MemoryStream
 $bw = New-Object System.IO.BinaryWriter($icoStream)
-$bw.Write([UInt16]0)                    # Reserved
-$bw.Write([UInt16]1)                    # Type = Icon
-$bw.Write([UInt16]$pngFrames.Count)     # Count
+$bw.Write([UInt16]0)
+$bw.Write([UInt16]1)
+$bw.Write([UInt16]$pngFrames.Count)
 
 $offset = 6 + (16 * $pngFrames.Count)
 foreach ($frame in $pngFrames) {
@@ -95,12 +93,12 @@ foreach ($frame in $pngFrames) {
     [byte[]]$bytes = $frame.Bytes
     $bw.Write([Byte]($(if ($sz -ge 256) { 0 } else { $sz })))
     $bw.Write([Byte]($(if ($sz -ge 256) { 0 } else { $sz })))
-    $bw.Write([Byte]0)                  # Color count
-    $bw.Write([Byte]0)                  # Reserved
-    $bw.Write([UInt16]1)                # Planes
-    $bw.Write([UInt16]32)               # BitCount
-    $bw.Write([UInt32]$bytes.Length)    # BytesInRes
-    $bw.Write([UInt32]$offset)          # ImageOffset
+    $bw.Write([Byte]0)
+    $bw.Write([Byte]0)
+    $bw.Write([UInt16]1)
+    $bw.Write([UInt16]32)
+    $bw.Write([UInt32]$bytes.Length)
+    $bw.Write([UInt32]$offset)
     $offset += $bytes.Length
 }
 foreach ($frame in $pngFrames) {
@@ -221,11 +219,451 @@ try {
 finally {
     if (Test-Path $tempAppCs) { Remove-Item $tempAppCs -Force -ErrorAction SilentlyContinue }
 }
-
 Write-Host "Built Portable App: $portableExe ($([math]::Round((Get-Item $portableExe).Length / 1024, 1)) KB)" -ForegroundColor Green
 
 # =========================================================================
-# 3. Compile Ultra-Lightweight 1-Click Installer: RahatCTScan-Desktop-Setup.exe
+# 3. Compile 1-Click RadiAnt Desktop Launcher: RadiAntLauncher.exe
+# =========================================================================
+$launcherCs = @"
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace RahatRadiAntLauncher
+{
+    public class LauncherForm : Form
+    {
+        private Label lblPatient;
+        private Label lblStatus;
+        private ProgressBar progressBar;
+        private Button btnCancel;
+        private WebClient activeClient;
+        private volatile bool cancelled = false;
+
+        private readonly string studyId;
+        private readonly string patientName;
+        private readonly string downloadUrl;
+        private readonly string appDataDir;
+        private readonly string cacheRoot;
+        private readonly string studyDir;
+        private readonly string zipTempPath;
+
+        public LauncherForm(string studyId, string patientName, string downloadUrl)
+        {
+            this.studyId = Sanitize(studyId, "study");
+            this.patientName = string.IsNullOrEmpty(patientName) ? ("Study #" + this.studyId) : patientName;
+            this.downloadUrl = downloadUrl;
+
+            appDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "RahatCTScanApp"
+            );
+            cacheRoot = Path.Combine(appDataDir, "RadiAntCache");
+            studyDir = Path.Combine(cacheRoot, "study_" + this.studyId);
+            zipTempPath = Path.Combine(cacheRoot, "study_" + this.studyId + "_" + DateTime.Now.Ticks + ".zip");
+
+            Text = "Opening Study in RadiAnt DICOM Viewer";
+            Width = 460;
+            Height = 205;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.White;
+            Font = new Font("Segoe UI", 9.5f);
+
+            Panel header = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.FromArgb(7, 54, 74) };
+            Label lblTitle = new Label
+            {
+                Text = "RAHAT CT SCAN — RADIANT LAUNCHER",
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+                Location = new Point(16, 15),
+                AutoSize = true
+            };
+            header.Controls.Add(lblTitle);
+            Controls.Add(header);
+
+            lblPatient = new Label
+            {
+                Text = "Patient / Study: " + this.patientName,
+                Location = new Point(16, 66),
+                Width = 412,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(15, 23, 42)
+            };
+            Controls.Add(lblPatient);
+
+            lblStatus = new Label
+            {
+                Text = "Checking local cache & RadiAnt installation...",
+                Location = new Point(16, 90),
+                Width = 412,
+                ForeColor = Color.FromArgb(71, 85, 105),
+                Font = new Font("Segoe UI", 8.6f)
+            };
+            Controls.Add(lblStatus);
+
+            progressBar = new ProgressBar
+            {
+                Location = new Point(16, 114),
+                Width = 412,
+                Height = 18,
+                Style = ProgressBarStyle.Marquee
+            };
+            Controls.Add(progressBar);
+
+            btnCancel = new Button
+            {
+                Text = "Cancel",
+                Location = new Point(340, 140),
+                Width = 88,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnCancel.Click += delegate
+            {
+                cancelled = true;
+                try { if (activeClient != null) activeClient.CancelAsync(); } catch { }
+                Close();
+            };
+            Controls.Add(btnCancel);
+
+            Shown += delegate { BeginWorkflow(); };
+        }
+
+        private void SetStatus(string text, int percent)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { Invoke(new Action<string, int>(SetStatus), text, percent); } catch { }
+                return;
+            }
+            lblStatus.Text = text;
+            if (percent < 0)
+            {
+                progressBar.Style = ProgressBarStyle.Marquee;
+            }
+            else
+            {
+                progressBar.Style = ProgressBarStyle.Continuous;
+                progressBar.Value = Math.Max(0, Math.Min(100, percent));
+            }
+        }
+
+        private void BeginWorkflow()
+        {
+            string radiantExe = FindOrPromptRadiAntExe();
+            if (string.IsNullOrEmpty(radiantExe))
+            {
+                MessageBox.Show(
+                    "RadiAnt DICOM Viewer was not found on this PC.\n\nPlease install RadiAnt DICOM Viewer first from https://www.radiantviewer.com/ or select RadiAntViewer.exe when prompted.",
+                    "RadiAnt Not Found",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning
+                );
+                Close();
+                return;
+            }
+
+            try { Directory.CreateDirectory(cacheRoot); } catch { }
+            CleanupOldCache();
+
+            // Instant launch if already cached locally with .dcm slices!
+            if (Directory.Exists(studyDir) && Directory.GetFiles(studyDir, "*.dcm", SearchOption.AllDirectories).Length > 0)
+            {
+                SetStatus("Loaded from local cache — launching RadiAnt DICOM Viewer...", 100);
+                LaunchRadiAnt(radiantExe, studyDir);
+                Close();
+                return;
+            }
+
+            if (string.IsNullOrEmpty(downloadUrl))
+            {
+                MessageBox.Show("Missing download URL in rahatradiant:// link.", "Invalid Link", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Close();
+                return;
+            }
+
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            activeClient = new WebClient();
+            activeClient.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs ev)
+            {
+                double recMb = ev.BytesReceived / 1048576.0;
+                double totMb = ev.TotalBytesToReceive / 1048576.0;
+                if (ev.TotalBytesToReceive > 0)
+                {
+                    SetStatus(string.Format("Downloading 16-bit CT slices... {0:F1} MB / {1:F1} MB ({2}%)", recMb, totMb, ev.ProgressPercentage), ev.ProgressPercentage);
+                }
+                else
+                {
+                    SetStatus(string.Format("Downloading 16-bit CT slices... {0:F1} MB", recMb), -1);
+                }
+            };
+            activeClient.DownloadFileCompleted += delegate(object s, AsyncCompletedEventArgs ev)
+            {
+                if (cancelled || ev.Cancelled)
+                {
+                    TryDeleteFile(zipTempPath);
+                    return;
+                }
+                if (ev.Error != null)
+                {
+                    TryDeleteFile(zipTempPath);
+                    MessageBox.Show("Failed to download CT study:\n" + ev.Error.Message, "Download Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Close();
+                    return;
+                }
+
+                SetStatus("Extracting pure 16-bit .dcm slices for RadiAnt...", -1);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        if (Directory.Exists(studyDir)) Directory.Delete(studyDir, true);
+                        Directory.CreateDirectory(studyDir);
+
+                        int extracted = 0;
+                        using (ZipArchive archive = ZipFile.OpenRead(zipTempPath))
+                        {
+                            foreach (ZipArchiveEntry entry in archive.Entries)
+                            {
+                                if (string.IsNullOrEmpty(entry.Name)) continue;
+                                // Skip preview PNGs & JSON manifest so RadiAnt opens clean 16-bit CT DICOM series
+                                if (entry.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                                    entry.Name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                    entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    continue;
+                                }
+                                string safeName = Path.GetFileName(entry.Name);
+                                string outFile = Path.Combine(studyDir, safeName);
+                                entry.ExtractToFile(outFile, true);
+                                extracted++;
+                            }
+                        }
+                        TryDeleteFile(zipTempPath);
+
+                        if (extracted == 0)
+                        {
+                            Invoke(new Action(delegate
+                            {
+                                MessageBox.Show("No DICOM (.dcm) files were found inside the study package.", "Empty Study", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                Close();
+                            }));
+                            return;
+                        }
+
+                        SetStatus("Opening " + extracted + " CT slices in RadiAnt DICOM Viewer...", 100);
+                        LaunchRadiAnt(radiantExe, studyDir);
+                        Invoke(new Action(delegate { Close(); }));
+                    }
+                    catch (Exception ex)
+                    {
+                        TryDeleteFile(zipTempPath);
+                        Invoke(new Action(delegate
+                        {
+                            MessageBox.Show("Error preparing study for RadiAnt:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            Close();
+                        }));
+                    }
+                });
+            };
+
+            SetStatus("Connecting to secure CT storage...", -1);
+            activeClient.DownloadFileAsync(new Uri(downloadUrl), zipTempPath);
+        }
+
+        private void LaunchRadiAnt(string radiantExe, string folderPath)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(radiantExe, "-cl \"" + folderPath + "\"");
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+        }
+
+        private string FindOrPromptRadiAntExe()
+        {
+            string savedPathFile = Path.Combine(appDataDir, "radiant-path.txt");
+            if (File.Exists(savedPathFile))
+            {
+                string saved = File.ReadAllText(savedPathFile).Trim();
+                if (File.Exists(saved)) return saved;
+            }
+
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pfx86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+            string[] candidates = new string[]
+            {
+                Path.Combine(pf, @"RadiAntViewer64bit\RadiAntViewer.exe"),
+                Path.Combine(pfx86, @"RadiAntViewer32bit\RadiAntViewer.exe"),
+                Path.Combine(pf, @"RadiAntViewer\RadiAntViewer.exe"),
+                Path.Combine(pfx86, @"RadiAntViewer\RadiAntViewer.exe"),
+                Path.Combine(local, @"Programs\RadiAntViewer64bit\RadiAntViewer.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c)) return c;
+            }
+
+            // Check Windows Registry App Paths
+            string[] regPaths = new string[]
+            {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\RadiAntViewer.exe",
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\RadiAntViewer.exe"
+            };
+            foreach (string rp in regPaths)
+            {
+                try
+                {
+                    using (RegistryKey k = Registry.LocalMachine.OpenSubKey(rp))
+                    {
+                        if (k != null)
+                        {
+                            string v = (k.GetValue("") ?? "").ToString().Trim('"');
+                            if (File.Exists(v)) return v;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // Prompt user once to locate RadiAntViewer.exe if installed in a custom directory
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Locate RadiAntViewer.exe (saved automatically for future 1-click launches)";
+                ofd.Filter = "RadiAnt DICOM Viewer (RadiAntViewer.exe)|RadiAntViewer.exe|Executable (*.exe)|*.exe";
+                if (ofd.ShowDialog() == DialogResult.OK && File.Exists(ofd.FileName))
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(appDataDir);
+                        File.WriteAllText(savedPathFile, ofd.FileName);
+                    }
+                    catch { }
+                    return ofd.FileName;
+                }
+            }
+            return null;
+        }
+
+        private void CleanupOldCache()
+        {
+            try
+            {
+                if (!Directory.Exists(cacheRoot)) return;
+                DateTime cutoff = DateTime.Now.AddDays(-7);
+                foreach (string dir in Directory.GetDirectories(cacheRoot))
+                {
+                    if (string.Equals(dir, studyDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Directory.GetLastWriteTime(dir) < cutoff)
+                    {
+                        try { Directory.Delete(dir, true); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void TryDeleteFile(string p)
+        {
+            try { if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+
+        private static string Sanitize(string val, string fallback)
+        {
+            if (string.IsNullOrEmpty(val)) return fallback;
+            char[] arr = val.ToCharArray();
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            foreach (char c in arr)
+            {
+                if (char.IsLetterOrDigit(c) || c == '_' || c == '-') sb.Append(c);
+            }
+            return sb.Length > 0 ? sb.ToString() : fallback;
+        }
+
+        private static Dictionary<string, string> ParseQuery(string uriStr)
+        {
+            Dictionary<string, string> dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int qIdx = uriStr.IndexOf('?');
+            if (qIdx < 0 || qIdx + 1 >= uriStr.Length) return dict;
+            string qs = uriStr.Substring(qIdx + 1);
+            foreach (string pair in qs.Split('&'))
+            {
+                if (string.IsNullOrEmpty(pair)) continue;
+                int eq = pair.IndexOf('=');
+                if (eq > 0)
+                {
+                    string k = Uri.UnescapeDataString(pair.Substring(0, eq).Replace('+', ' '));
+                    string v = Uri.UnescapeDataString(pair.Substring(eq + 1).Replace('+', ' '));
+                    dict[k] = v;
+                }
+            }
+            return dict;
+        }
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            if (args == null || args.Length == 0 || string.IsNullOrEmpty(args[0]))
+            {
+                MessageBox.Show(
+                    "Rahat CT RadiAnt Launcher is installed and ready.\n\nClick 'Open in RadiAnt' inside the Rahat CT Scan DICOM Viewer to open any CT study directly in RadiAnt DICOM Viewer Desktop.",
+                    "Rahat CT RadiAnt Launcher",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information
+                );
+                return;
+            }
+
+            Dictionary<string, string> q = ParseQuery(args[0]);
+            string study = q.ContainsKey("study") ? q["study"] : "study";
+            string patient = q.ContainsKey("patient") ? q["patient"] : "";
+            string url = q.ContainsKey("url") ? q["url"] : "";
+
+            Application.Run(new LauncherForm(study, patient, url));
+        }
+    }
+}
+"@
+
+$tempLauncherCs = Join-Path $env:TEMP "RadiAntLauncher_$(Get-Date -Format 'yyyyMMddHHmmss').cs"
+[System.IO.File]::WriteAllText($tempLauncherCs, $launcherCs, [System.Text.Encoding]::UTF8)
+
+try {
+    & $csc.FullName `
+        /nologo `
+        /target:winexe `
+        /optimize+ `
+        /win32icon:$icoPath `
+        /out:$launcherExe `
+        /reference:System.dll `
+        /reference:System.Drawing.dll `
+        /reference:System.Windows.Forms.dll `
+        /reference:System.IO.Compression.dll `
+        /reference:System.IO.Compression.FileSystem.dll `
+        $tempLauncherCs
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile RadiAntLauncher.exe" }
+}
+finally {
+    if (Test-Path $tempLauncherCs) { Remove-Item $tempLauncherCs -Force -ErrorAction SilentlyContinue }
+}
+Write-Host "Built RadiAnt Launcher: $launcherExe ($([math]::Round((Get-Item $launcherExe).Length / 1024, 1)) KB)" -ForegroundColor Green
+
+# =========================================================================
+# 4. Compile Ultra-Lightweight 1-Click Installer: RahatCTScan-Desktop-Setup.exe
 # =========================================================================
 function Compress-FileToBase64([string]$filePath) {
     $bytes = [System.IO.File]::ReadAllBytes($filePath)
@@ -239,6 +677,7 @@ function Compress-FileToBase64([string]$filePath) {
 }
 
 $exeGzB64 = Compress-FileToBase64 $portableExe
+$launcherGzB64 = Compress-FileToBase64 $launcherExe
 $icoGzB64 = Compress-FileToBase64 $icoPath
 
 $setupCs = @"
@@ -248,6 +687,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace RahatCTScanSetup
 {
@@ -255,6 +695,7 @@ namespace RahatCTScanSetup
     {
         private CheckBox chkDesktop;
         private CheckBox chkStartMenu;
+        private CheckBox chkRadiantProtocol;
         private CheckBox chkLaunchAfter;
         private Button btnInstall;
         private Button btnUninstall;
@@ -262,8 +703,11 @@ namespace RahatCTScanSetup
 
         private const string APP_NAME = "Rahat CT Scan Center";
         private const string EXE_NAME = "RahatCTScan.exe";
+        private const string LAUNCHER_NAME = "RadiAntLauncher.exe";
         private const string ICO_NAME = "rahat-ct.ico";
+        private const string PROTOCOL_NAME = "rahatradiant";
         private const string EXE_GZ_B64 = "$exeGzB64";
+        private const string LAUNCHER_GZ_B64 = "$launcherGzB64";
         private const string ICO_GZ_B64 = "$icoGzB64";
         private const string LOGO_PNG_B64 = "$bannerPngB64";
 
@@ -277,15 +721,14 @@ namespace RahatCTScanSetup
             );
 
             Text = "Rahat CT Scan & Imaging Services — Desktop App Setup";
-            Width = 530;
-            Height = 370;
+            Width = 535;
+            Height = 398;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             Font = new Font("Segoe UI", 9.5f);
 
-            // Header Banner with Embedded App Logo
             Panel header = new Panel { Dock = DockStyle.Top, Height = 76, BackColor = Color.FromArgb(7, 54, 74) };
             PictureBox picLogo = new PictureBox
             {
@@ -312,7 +755,7 @@ namespace RahatCTScanSetup
             };
             Label lblSub = new Label
             {
-                Text = "Official Windows Desktop Application Setup (Lightweight Standalone App)",
+                Text = "Windows Desktop App + 1-Click RadiAnt DICOM Viewer Launcher",
                 ForeColor = Color.FromArgb(153, 246, 228),
                 Font = new Font("Segoe UI", 8.6f),
                 Location = new Point(80, 43),
@@ -325,10 +768,10 @@ namespace RahatCTScanSetup
 
             Label lblDesc = new Label
             {
-                Text = "Installs the dedicated Rahat CT Scan desktop application for Reception, Technician, Radiologist, Doctor, and Admin portals (no browser address bar or clutter).",
+                Text = "Installs the dedicated Rahat CT Scan desktop application and registers 1-click 'Open in RadiAnt' direct DICOM launching (no admin password required).",
                 Location = new Point(20, 92),
-                Width = 474,
-                Height = 44,
+                Width = 480,
+                Height = 42,
                 ForeColor = Color.FromArgb(51, 65, 85)
             };
             Controls.Add(lblDesc);
@@ -336,8 +779,8 @@ namespace RahatCTScanSetup
             Label lblLoc = new Label
             {
                 Text = "Install Location: " + installDir,
-                Location = new Point(20, 140),
-                Width = 474,
+                Location = new Point(20, 138),
+                Width = 480,
                 ForeColor = Color.FromArgb(11, 85, 116),
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
             };
@@ -347,32 +790,40 @@ namespace RahatCTScanSetup
             {
                 Text = "Create Desktop shortcut (Rahat CT Scan Center)",
                 Checked = true,
-                Location = new Point(22, 170),
+                Location = new Point(22, 166),
                 AutoSize = true
             };
             chkStartMenu = new CheckBox
             {
                 Text = "Add to Windows Start Menu",
                 Checked = true,
-                Location = new Point(22, 196),
+                Location = new Point(22, 192),
+                AutoSize = true
+            };
+            chkRadiantProtocol = new CheckBox
+            {
+                Text = "Enable 1-Click 'Open in RadiAnt' direct DICOM launcher (rahatradiant://)",
+                Checked = true,
+                Location = new Point(22, 218),
                 AutoSize = true
             };
             chkLaunchAfter = new CheckBox
             {
                 Text = "Launch Rahat CT Scan Center immediately after install",
                 Checked = true,
-                Location = new Point(22, 222),
+                Location = new Point(22, 244),
                 AutoSize = true
             };
             Controls.Add(chkDesktop);
             Controls.Add(chkStartMenu);
+            Controls.Add(chkRadiantProtocol);
             Controls.Add(chkLaunchAfter);
 
             lblStatus = new Label
             {
                 Text = "Ready to install (no administrator password required).",
-                Location = new Point(20, 254),
-                Width = 474,
+                Location = new Point(20, 278),
+                Width = 480,
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Font = new Font("Segoe UI", 8.5f)
             };
@@ -381,8 +832,8 @@ namespace RahatCTScanSetup
             btnInstall = new Button
             {
                 Text = "Install Desktop App",
-                Location = new Point(20, 282),
-                Width = 210,
+                Location = new Point(20, 306),
+                Width = 215,
                 Height = 36,
                 BackColor = Color.FromArgb(11, 85, 116),
                 ForeColor = Color.White,
@@ -396,7 +847,7 @@ namespace RahatCTScanSetup
             btnUninstall = new Button
             {
                 Text = "Uninstall",
-                Location = new Point(242, 282),
+                Location = new Point(247, 306),
                 Width = 112,
                 Height = 36,
                 ForeColor = Color.FromArgb(185, 28, 28),
@@ -408,7 +859,7 @@ namespace RahatCTScanSetup
             Button btnClose = new Button
             {
                 Text = "Close",
-                Location = new Point(402, 282),
+                Location = new Point(408, 306),
                 Width = 92,
                 Height = 36,
                 FlatStyle = FlatStyle.Flat
@@ -422,15 +873,22 @@ namespace RahatCTScanSetup
             try
             {
                 btnInstall.Enabled = false;
-                lblStatus.Text = "Installing Rahat CT Scan Center...";
+                lblStatus.Text = "Installing Rahat CT Scan Center & RadiAnt Launcher...";
                 Application.DoEvents();
 
                 Directory.CreateDirectory(installDir);
                 string exePath = Path.Combine(installDir, EXE_NAME);
+                string launcherPath = Path.Combine(installDir, LAUNCHER_NAME);
                 string icoPath = Path.Combine(installDir, ICO_NAME);
 
                 File.WriteAllBytes(exePath, DecompressBase64(EXE_GZ_B64));
+                File.WriteAllBytes(launcherPath, DecompressBase64(LAUNCHER_GZ_B64));
                 File.WriteAllBytes(icoPath, DecompressBase64(ICO_GZ_B64));
+
+                if (chkRadiantProtocol.Checked)
+                {
+                    RegisterProtocol(launcherPath, icoPath);
+                }
 
                 if (chkDesktop.Checked)
                 {
@@ -451,7 +909,7 @@ namespace RahatCTScanSetup
                 }
 
                 lblStatus.ForeColor = Color.FromArgb(21, 128, 61);
-                lblStatus.Text = "Installed successfully! Desktop & Start Menu shortcuts created.";
+                lblStatus.Text = "Installed successfully! Desktop App + 1-Click RadiAnt Launcher ready.";
 
                 if (chkLaunchAfter.Checked)
                 {
@@ -459,7 +917,7 @@ namespace RahatCTScanSetup
                 }
 
                 MessageBox.Show(
-                    "Rahat CT Scan & Imaging Services Desktop App has been installed!\n\nYou can launch it anytime from your Desktop or Start Menu.",
+                    "Rahat CT Scan Center Desktop App & 1-Click RadiAnt Launcher are installed!\n\nYou can now click 'Open in RadiAnt' on any CT study to launch it directly in RadiAnt DICOM Viewer.",
                     "Installation Complete",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
@@ -477,7 +935,7 @@ namespace RahatCTScanSetup
 
         private void OnUninstallClick(object sender, EventArgs e)
         {
-            if (MessageBox.Show("Remove Rahat CT Scan Center desktop app and its shortcuts?", "Confirm Uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show("Remove Rahat CT Scan Center desktop app, RadiAnt launcher, and shortcuts?", "Confirm Uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
                 return;
             }
@@ -488,19 +946,49 @@ namespace RahatCTScanSetup
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
                 if (File.Exists(startLnk)) File.Delete(startLnk);
 
-                string exePath = Path.Combine(installDir, EXE_NAME);
-                string icoPath = Path.Combine(installDir, ICO_NAME);
-                if (File.Exists(exePath)) File.Delete(exePath);
-                if (File.Exists(icoPath)) File.Delete(icoPath);
+                UnregisterProtocol();
+
+                string[] files = new string[] { EXE_NAME, LAUNCHER_NAME, ICO_NAME };
+                foreach (string f in files)
+                {
+                    string fp = Path.Combine(installDir, f);
+                    if (File.Exists(fp)) File.Delete(fp);
+                }
 
                 lblStatus.ForeColor = Color.FromArgb(21, 128, 61);
                 lblStatus.Text = "Uninstalled cleanly.";
-                MessageBox.Show("Rahat CT Scan Center desktop app has been uninstalled.", "Uninstalled", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Rahat CT Scan Center desktop app & RadiAnt launcher have been uninstalled.", "Uninstalled", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Uninstall error:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private static void RegisterProtocol(string launcherPath, string iconPath)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + PROTOCOL_NAME))
+            {
+                key.SetValue("", "URL:Rahat CT RadiAnt DICOM Launcher");
+                key.SetValue("URL Protocol", "");
+                using (RegistryKey iconKey = key.CreateSubKey("DefaultIcon"))
+                {
+                    iconKey.SetValue("", "\"" + iconPath + "\",0");
+                }
+                using (RegistryKey cmdKey = key.CreateSubKey(@"shell\open\command"))
+                {
+                    cmdKey.SetValue("", "\"" + launcherPath + "\" \"%1\"");
+                }
+            }
+        }
+
+        private static void UnregisterProtocol()
+        {
+            try
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + PROTOCOL_NAME, false);
+            }
+            catch { }
         }
 
         private static void CreateShortcut(string lnkPath, string targetPath, string workingDir, string iconPath)
@@ -565,8 +1053,10 @@ finally {
 }
 
 $pKb = [math]::Round((Get-Item $portableExe).Length / 1024, 1)
+$lKb = [math]::Round((Get-Item $launcherExe).Length / 1024, 1)
 $iKb = [math]::Round((Get-Item $installerExe).Length / 1024, 1)
 Write-Host ""
 Write-Host "ALL DONE!" -ForegroundColor Green
-Write-Host "  1) Portable App  : $portableExe ($pKb KB)" -ForegroundColor Cyan
-Write-Host "  2) Setup Installer: $installerExe ($iKb KB)" -ForegroundColor Cyan
+Write-Host "  1) Portable App    : $portableExe ($pKb KB)" -ForegroundColor Cyan
+Write-Host "  2) RadiAnt Launcher: $launcherExe ($lKb KB)" -ForegroundColor Cyan
+Write-Host "  3) Setup Installer : $installerExe ($iKb KB)" -ForegroundColor Cyan
