@@ -28,12 +28,9 @@ import ScannerIcon from '@mui/icons-material/Scanner';
 import VerifiedIcon from '@mui/icons-material/Verified';
 import FolderZipIcon from '@mui/icons-material/FolderZip';
 import VisibilityIcon from '@mui/icons-material/Visibility';
-import DownloadIcon from '@mui/icons-material/Download';
-import QueueIcon from '@mui/icons-material/Queue';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import DraftsIcon from '@mui/icons-material/Drafts';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import FactCheckIcon from '@mui/icons-material/FactCheck';
 
 export const ROLE_NAVIGATION = {
   Admin: [
@@ -86,7 +83,6 @@ export const ROLE_NAVIGATION = {
     { label: 'Report Editor', path: '/radiologist/report-editor', icon: EditNoteIcon },
     { label: 'Draft Reports', path: '/radiologist/draft-reports', icon: DraftsIcon },
     { label: 'Finalized Reports', path: '/radiologist/finalized-reports', icon: CheckCircleOutlineIcon },
-    { label: 'Report History', path: '/radiologist/history', icon: FactCheckIcon },
   ],
   Doctor: [
     { label: 'Dashboard', path: '/doctor/dashboard', icon: DashboardIcon },

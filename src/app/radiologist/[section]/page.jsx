@@ -33,8 +33,6 @@ export default function RadiologistSectionPage() {
         return <RadiologistReportsListPage mode="draft" />;
       case 'finalized-reports':
         return <RadiologistReportsListPage mode="finalized" />;
-      case 'history':
-        return <RadiologistReportsListPage mode="history" />;
       default:
         return <RadiologistDashboardPage />;
     }
