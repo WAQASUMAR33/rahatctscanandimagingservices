@@ -11,7 +11,6 @@ const loading = () => <SectionSkeleton />;
 
 const RadiologistDashboardPage = dynamic(() => import('@/views/radiologist/RadiologistPages').then((m) => m.RadiologistDashboardPage), { loading });
 const RadiologistQueuePage = dynamic(() => import('@/views/radiologist/RadiologistPages').then((m) => m.RadiologistQueuePage), { loading });
-const DicomViewerPage = dynamic(() => import('@/views/radiologist/RadiologistPages').then((m) => m.DicomViewerPage), { loading });
 const ReportEditorPage = dynamic(() => import('@/views/radiologist/RadiologistPages').then((m) => m.ReportEditorPage), { loading });
 const RadiologistReportsListPage = dynamic(() => import('@/views/radiologist/RadiologistPages').then((m) => m.RadiologistReportsListPage), { loading });
 
@@ -25,8 +24,6 @@ export default function RadiologistSectionPage() {
         return <RadiologistDashboardPage />;
       case 'assigned':
         return <RadiologistQueuePage mode="assigned" />;
-      case 'dicom-viewer':
-        return <DicomViewerPage />;
       case 'report-editor':
         return <ReportEditorPage />;
       case 'draft-reports':

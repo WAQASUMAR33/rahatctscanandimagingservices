@@ -255,6 +255,39 @@ export async function GET(request, context) {
     }
   }
 
+  // GET /api/patients/:id — ADMIN ONLY: full patient + orders + dropdown options for complete editing
+  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+      const patientDbId = Number(slug[0]);
+      const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      if (!patient) {
+        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
+      }
+      const [[orders], [tests], [doctors], [staff]] = await Promise.all([
+        pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
+        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
+        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
+        pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
+      ]);
+      await attachOrderTests(orders, 'id');
+      return NextResponse.json({
+        patient,
+        orders,
+        tests,
+        doctors,
+        technicians: staff.filter((u) => u.role === 'Technician'),
+        radiologists: staff.filter((u) => u.role === 'Radiologist'),
+        authorizers: staff.filter((u) => u.role === 'Admin'),
+      });
+    } catch (err) {
+      console.error('[Patients] Admin detail error:', err);
+      return NextResponse.json({ message: 'Failed to load full patient record.' }, { status: 500 });
+    }
+  }
+
   return NextResponse.json({ message: 'Not found.' }, { status: 404 });
 }
 
@@ -510,57 +543,253 @@ export async function POST(request, context) {
 export async function PATCH(request, context) {
   const { slug = [] } = await context.params;
 
-  // PATCH /api/patients/:id — Update patient demographics & guardian (S/O, D/O, W/O, C/O) info
+  // PATCH /api/patients/:id — ADMIN ONLY: full edit of patient demographics, guardian, referral, order tests, billing, status & assignments
   if (slug.length === 1 && /^\d+$/.test(slug[0])) {
-    const auth = await requireAuth(request, ['Admin', 'Receptionist']);
+    const auth = await requireAuth(request, ['Admin']);
     if (auth.error) return auth.error;
+
+    await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+    const patientDbId = Number(slug[0]);
+    const connection = await pool.getConnection();
     try {
-      await ensurePatientGuardianSchema();
-      const patientDbId = Number(slug[0]);
-      const [[existing]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      await connection.beginTransaction();
+
+      const [[existing]] = await connection.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
       if (!existing) {
+        await connection.rollback();
         return NextResponse.json({ message: 'Patient not found.' }, { status: 404 });
       }
 
       const body = await request.json().catch(() => ({}));
       const fullName = String(body.full_name ?? existing.full_name ?? '').trim();
       if (!fullName) {
+        await connection.rollback();
         return NextResponse.json({ message: 'Patient full name is required.' }, { status: 400 });
       }
       const ageNum = body.age !== undefined && body.age !== '' ? Number(body.age) : Number(existing.age);
       if (Number.isNaN(ageNum) || ageNum < 0 || ageNum > 130) {
+        await connection.rollback();
         return NextResponse.json({ message: 'Valid patient age is required.' }, { status: 400 });
       }
       const gender = ['Male', 'Female', 'Other'].includes(body.gender) ? body.gender : existing.gender;
       const phone = String(body.phone ?? existing.phone ?? '').trim();
       if (!phone) {
+        await connection.rollback();
         return NextResponse.json({ message: 'Patient phone number is required.' }, { status: 400 });
       }
 
       const cleanGuardianName =
         body.guardian_name !== undefined ? String(body.guardian_name || '').trim() || null : existing.guardian_name;
       const allowedRelations = ['S/O', 'D/O', 'W/O', 'C/O'];
-      const requestedRel = body.guardian_relation !== undefined ? String(body.guardian_relation || '').trim() : existing.guardian_relation;
+      const requestedRel =
+        body.guardian_relation !== undefined ? String(body.guardian_relation || '').trim() : existing.guardian_relation;
       const cleanGuardianRel = cleanGuardianName && allowedRelations.includes(requestedRel) ? requestedRel : null;
       const cnicOrId = body.cnic_or_id !== undefined ? String(body.cnic_or_id || '').trim() || null : existing.cnic_or_id;
       const address = body.address !== undefined ? String(body.address || '').trim() || null : existing.address;
-      const referredBy = body.referred_by !== undefined ? String(body.referred_by || '').trim() || null : existing.referred_by;
       const clinicalHistory =
         body.clinical_history !== undefined ? String(body.clinical_history || '').trim() || null : existing.clinical_history;
 
-      await pool.query(
+      let referredDoctorId = existing.referred_doctor_id || null;
+      let referredBy = body.referred_by !== undefined ? String(body.referred_by || '').trim() || null : existing.referred_by;
+      if (body.referred_doctor_id !== undefined) {
+        const docIdNum = body.referred_doctor_id ? Number(body.referred_doctor_id) : null;
+        if (docIdNum && Number.isInteger(docIdNum) && docIdNum > 0) {
+          const [[docRow]] = await connection.query('SELECT id, full_name FROM referred_doctors WHERE id = ?', [docIdNum]);
+          if (docRow) {
+            referredDoctorId = docRow.id;
+            referredBy = docRow.full_name;
+          }
+        } else {
+          referredDoctorId = null;
+        }
+      }
+
+      await connection.query(
         `UPDATE patients
          SET full_name = ?, guardian_relation = ?, guardian_name = ?, age = ?, gender = ?,
-             phone = ?, cnic_or_id = ?, address = ?, referred_by = ?, clinical_history = ?
+             phone = ?, cnic_or_id = ?, address = ?, referred_doctor_id = ?, referred_by = ?, clinical_history = ?
          WHERE id = ?`,
-        [fullName, cleanGuardianRel, cleanGuardianName, ageNum, gender, phone, cnicOrId, address, referredBy, clinicalHistory, patientDbId]
+        [
+          fullName,
+          cleanGuardianRel,
+          cleanGuardianName,
+          ageNum,
+          gender,
+          phone,
+          cnicOrId,
+          address,
+          referredDoctorId,
+          referredBy,
+          clinicalHistory,
+          patientDbId,
+        ]
       );
+
+      let updatedOrder = null;
+      let oldOrderSnapshot = null;
+
+      if (body.order && body.order.id) {
+        const orderId = Number(body.order.id);
+        const [[existingOrder]] = await connection.query(
+          'SELECT * FROM patient_orders WHERE id = ? AND patient_db_id = ?',
+          [orderId, patientDbId]
+        );
+        if (!existingOrder) {
+          await connection.rollback();
+          return NextResponse.json({ message: 'Selected patient order not found.' }, { status: 404 });
+        }
+
+        oldOrderSnapshot = {
+          order_id: existingOrder.order_id,
+          test_title_snapshot: existingOrder.test_title_snapshot,
+          test_fee_snapshot: existingOrder.test_fee_snapshot,
+          discount_amount: existingOrder.discount_amount,
+          net_fee: existingOrder.net_fee,
+          amount_paid: existingOrder.amount_paid,
+          payment_status: existingOrder.payment_status,
+          scan_status: existingOrder.scan_status,
+          priority: existingOrder.priority,
+        };
+
+        const ord = body.order;
+        let testDbId = existingOrder.test_db_id;
+        let testIdSnapshot = existingOrder.test_id_snapshot;
+        let testTitleSnapshot = existingOrder.test_title_snapshot;
+        let grossFee = Number(existingOrder.test_fee_snapshot || 0);
+
+        if (Array.isArray(ord.test_db_ids) && ord.test_db_ids.length > 0) {
+          const cleanIds = [...new Set(ord.test_db_ids.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))];
+          if (cleanIds.length === 0) {
+            await connection.rollback();
+            return NextResponse.json({ message: 'At least one diagnostic test must be selected.' }, { status: 400 });
+          }
+          const placeholders = cleanIds.map(() => '?').join(', ');
+          const [foundTests] = await connection.query(
+            `SELECT id, test_id, test_title, fee FROM tests WHERE id IN (${placeholders})`,
+            cleanIds
+          );
+          if (foundTests.length !== cleanIds.length) {
+            await connection.rollback();
+            return NextResponse.json({ message: 'One or more selected diagnostic tests were not found.' }, { status: 400 });
+          }
+          const byId = new Map(foundTests.map((t) => [Number(t.id), t]));
+          const orderedTests = cleanIds.map((tid) => byId.get(tid)).filter(Boolean);
+          testDbId = orderedTests[0].id;
+          testIdSnapshot = orderedTests.map((t) => t.test_id).join(', ');
+          testTitleSnapshot = orderedTests.map((t) => t.test_title).join(' + ');
+          grossFee = Number(orderedTests.reduce((sum, t) => sum + Number(t.fee || 0), 0).toFixed(2));
+
+          await connection.query('DELETE FROM patient_order_tests WHERE order_db_id = ?', [orderId]);
+          for (const t of orderedTests) {
+            await connection.query(
+              `INSERT INTO patient_order_tests (order_db_id, test_db_id, test_id_snapshot, test_title_snapshot, test_fee_snapshot)
+               VALUES (?, ?, ?, ?, ?)`,
+              [orderId, t.id, t.test_id, t.test_title, Number(t.fee || 0)]
+            );
+          }
+        }
+
+        const rawDiscount = ord.discount_amount !== undefined ? Number(ord.discount_amount || 0) : Number(existingOrder.discount_amount || 0);
+        if (Number.isNaN(rawDiscount) || rawDiscount < 0 || rawDiscount > grossFee) {
+          await connection.rollback();
+          return NextResponse.json({ message: `Discount must be between 0 and ${grossFee}.` }, { status: 400 });
+        }
+        const safeDiscount = Number(rawDiscount.toFixed(2));
+        const netFee = Number(Math.max(0, grossFee - safeDiscount).toFixed(2));
+        const rawPaid = ord.amount_paid !== undefined && ord.amount_paid !== '' ? Number(ord.amount_paid) : Number(existingOrder.amount_paid || 0);
+        if (Number.isNaN(rawPaid) || rawPaid < 0) {
+          await connection.rollback();
+          return NextResponse.json({ message: 'Amount paid must be 0 or greater.' }, { status: 400 });
+        }
+        const safePaid = Number(Math.min(netFee, rawPaid).toFixed(2));
+        const paymentStatus = safePaid >= netFee ? 'Paid' : safePaid > 0 ? 'Partial' : 'Unpaid';
+
+        const allowedMethods = ['Cash', 'Card', 'Bank Transfer', 'Online'];
+        const paymentMethod = allowedMethods.includes(ord.payment_method) ? ord.payment_method : existingOrder.payment_method;
+        const allowedPriorities = ['Routine', 'Urgent', 'STAT'];
+        const priority = allowedPriorities.includes(ord.priority) ? ord.priority : existingOrder.priority;
+        const allowedScanStatuses = [
+          'Registered',
+          'Verified',
+          'In Progress',
+          'Scan Completed',
+          'Images Verified',
+          'Ready for Reporting',
+          'Reported',
+          'Collected',
+        ];
+        const scanStatus = allowedScanStatuses.includes(ord.scan_status) ? ord.scan_status : existingOrder.scan_status;
+
+        const discountReason =
+          ord.discount_reason !== undefined ? String(ord.discount_reason || '').trim() || null : existingOrder.discount_reason;
+        const discountAuthorizedBy =
+          ord.discount_authorized_by !== undefined
+            ? ord.discount_authorized_by
+              ? Number(ord.discount_authorized_by)
+              : null
+            : existingOrder.discount_authorized_by;
+        const assignedTechId =
+          ord.assigned_technician_id !== undefined
+            ? ord.assigned_technician_id
+              ? Number(ord.assigned_technician_id)
+              : null
+            : existingOrder.assigned_technician_id;
+        const assignedRadId =
+          ord.assigned_radiologist_id !== undefined
+            ? ord.assigned_radiologist_id
+              ? Number(ord.assigned_radiologist_id)
+              : null
+            : existingOrder.assigned_radiologist_id;
+        const techNotes =
+          ord.technician_notes !== undefined ? String(ord.technician_notes || '').trim() || null : existingOrder.technician_notes;
+        const collectedByName =
+          ord.report_collected_by_name !== undefined
+            ? String(ord.report_collected_by_name || '').trim() || null
+            : existingOrder.report_collected_by_name;
+
+        await connection.query(
+          `UPDATE patient_orders
+           SET test_db_id = ?, test_id_snapshot = ?, test_title_snapshot = ?, test_fee_snapshot = ?,
+               discount_amount = ?, discount_reason = ?, discount_authorized_by = ?,
+               net_fee = ?, amount_paid = ?, payment_status = ?, payment_method = ?,
+               priority = ?, scan_status = ?,
+               assigned_technician_id = ?, assigned_radiologist_id = ?,
+               technician_notes = ?, report_collected_by_name = ?
+           WHERE id = ? AND patient_db_id = ?`,
+          [
+            testDbId,
+            testIdSnapshot,
+            testTitleSnapshot,
+            grossFee,
+            safeDiscount,
+            discountReason,
+            discountAuthorizedBy,
+            netFee,
+            safePaid,
+            paymentStatus,
+            paymentMethod,
+            priority,
+            scanStatus,
+            assignedTechId,
+            assignedRadId,
+            techNotes,
+            collectedByName,
+            orderId,
+            patientDbId,
+          ]
+        );
+
+        const [[refreshedOrd]] = await connection.query('SELECT * FROM patient_orders WHERE id = ?', [orderId]);
+        updatedOrder = refreshedOrd;
+      }
+
+      await connection.commit();
 
       await logActivity({
         request,
         user: auth.user,
-        action: 'PATIENT_PROFILE_UPDATED',
-        module: 'Reception',
+        action: 'PATIENT_RECORD_UPDATED',
+        module: 'Patient Management',
         entityType: 'Patient',
         entityId: existing.patient_id,
         oldValues: {
@@ -568,20 +797,43 @@ export async function PATCH(request, context) {
           guardian_relation: existing.guardian_relation,
           guardian_name: existing.guardian_name,
           phone: existing.phone,
+          referred_by: existing.referred_by,
+          order: oldOrderSnapshot,
         },
         newValues: {
           full_name: fullName,
           guardian_relation: cleanGuardianRel,
           guardian_name: cleanGuardianName,
           phone,
+          referred_by: referredBy,
+          order: updatedOrder
+            ? {
+                order_id: updatedOrder.order_id,
+                test_title_snapshot: updatedOrder.test_title_snapshot,
+                test_fee_snapshot: updatedOrder.test_fee_snapshot,
+                discount_amount: updatedOrder.discount_amount,
+                net_fee: updatedOrder.net_fee,
+                amount_paid: updatedOrder.amount_paid,
+                payment_status: updatedOrder.payment_status,
+                scan_status: updatedOrder.scan_status,
+                priority: updatedOrder.priority,
+              }
+            : null,
         },
       });
 
       const [[updated]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
-      return NextResponse.json({ message: 'Patient information updated successfully.', patient: updated });
+      return NextResponse.json({
+        message: 'Patient record updated successfully.',
+        patient: updated,
+        order: updatedOrder,
+      });
     } catch (err) {
+      await connection.rollback();
       console.error('[Patients] Update error:', err);
-      return NextResponse.json({ message: 'Failed to update patient information.' }, { status: 500 });
+      return NextResponse.json({ message: 'Failed to update patient record.' }, { status: 500 });
+    } finally {
+      connection.release();
     }
   }
 
@@ -719,6 +971,39 @@ export async function PATCH(request, context) {
     }
   }
 
+  // GET /api/patients/:id — ADMIN ONLY: full patient + orders + dropdown options for complete editing
+  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+      const patientDbId = Number(slug[0]);
+      const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      if (!patient) {
+        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
+      }
+      const [[orders], [tests], [doctors], [staff]] = await Promise.all([
+        pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
+        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
+        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
+        pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
+      ]);
+      await attachOrderTests(orders, 'id');
+      return NextResponse.json({
+        patient,
+        orders,
+        tests,
+        doctors,
+        technicians: staff.filter((u) => u.role === 'Technician'),
+        radiologists: staff.filter((u) => u.role === 'Radiologist'),
+        authorizers: staff.filter((u) => u.role === 'Admin'),
+      });
+    } catch (err) {
+      console.error('[Patients] Admin detail error:', err);
+      return NextResponse.json({ message: 'Failed to load full patient record.' }, { status: 500 });
+    }
+  }
+
   return NextResponse.json({ message: 'Not found.' }, { status: 404 });
 }
 
@@ -832,6 +1117,39 @@ export async function DELETE(request, context) {
       return NextResponse.json({ message: 'Failed to delete patient record.' }, { status: 500 });
     } finally {
       connection.release();
+    }
+  }
+
+  // GET /api/patients/:id — ADMIN ONLY: full patient + orders + dropdown options for complete editing
+  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
+    const auth = await requireAuth(request, ['Admin']);
+    if (auth.error) return auth.error;
+    try {
+      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+      const patientDbId = Number(slug[0]);
+      const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
+      if (!patient) {
+        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
+      }
+      const [[orders], [tests], [doctors], [staff]] = await Promise.all([
+        pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
+        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
+        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
+        pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
+      ]);
+      await attachOrderTests(orders, 'id');
+      return NextResponse.json({
+        patient,
+        orders,
+        tests,
+        doctors,
+        technicians: staff.filter((u) => u.role === 'Technician'),
+        radiologists: staff.filter((u) => u.role === 'Radiologist'),
+        authorizers: staff.filter((u) => u.role === 'Admin'),
+      });
+    } catch (err) {
+      console.error('[Patients] Admin detail error:', err);
+      return NextResponse.json({ message: 'Failed to load full patient record.' }, { status: 500 });
     }
   }
 

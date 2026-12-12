@@ -322,7 +322,7 @@ export function TechnicianDashboardPage() {
     <Box>
       <PageHeader
         title="CT Technologist Scan Processing Dashboard"
-        subtitle="Hitachi CT patient verification, scan acquisition, DICOM study verification, completed reports preview/printing & Drive upload"
+        subtitle="Hitachi CT patient verification, scan acquisition, DICOM study management, and completed reports preview/printing"
         actions={
           <>
             <Button variant="contained" onClick={() => router.push('/technician/scan-processing')}>Open Scan Queue</Button>
@@ -334,21 +334,15 @@ export function TechnicianDashboardPage() {
         }
       />
       {data && (
-        <Grid container columns={{ xs: 12, sm: 12, md: 10 }} spacing={2.2} sx={{ mb: 3 }}>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <StatCard title="Pending Scans" value={data.pendingScans || 0} subtitle={`Assigned to me: ${data.myAssigned || 0}`} icon={<ScannerIcon />} onClick={() => router.push('/technician/pending-scans')} />
+        <Grid container spacing={2.5} sx={{ mb: 3 }}>
+          <Grid size={{ xs: 12, sm: 4 }}>
+            <StatCard title="Scan Processing Queue" value={orders.length} subtitle={`Active scans: ${data.pendingScans || 0}`} icon={<ScannerIcon />} onClick={() => router.push('/technician/scan-processing')} />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <StatCard title="Pending Verification" value={data.pendingVerification || 0} subtitle={`Total studies: ${data.studiesTotal || 0}`} icon={<VerifiedIcon />} color="warning.main" onClick={() => router.push('/technician/image-verification')} />
+          <Grid size={{ xs: 12, sm: 4 }}>
+            <StatCard title="DICOM Studies" value={data.studiesTotal || 0} subtitle={`Pending verification: ${data.pendingVerification || 0}`} icon={<VerifiedIcon />} color="warning.main" onClick={() => router.push('/technician/dicom-studies')} />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+          <Grid size={{ xs: 12, sm: 4 }}>
             <StatCard title="Completed Reports" value={data.completedReports ?? reports.length} subtitle="Preview & print A4" icon={<TaskAltIcon />} color="success.main" onClick={() => setActiveTab(1)} />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <StatCard title="ZIP Archives" value={data.zipArchives || 0} icon={<FolderZipIcon />} color="secondary.main" onClick={() => router.push('/technician/zip-archives')} />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-            <StatCard title="Drive Uploads / Staged" value={data.driveUploads || 0} icon={<CloudUploadIcon />} color="info.main" onClick={() => router.push('/technician/drive-uploads')} />
           </Grid>
         </Grid>
       )}
@@ -930,8 +924,8 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   return (
     <Box>
       <PageHeader
-        title={mode === 'verify' ? 'Image Verification Queue' : 'DICOM & Imaging Studies'}
-        subtitle="Verify Hitachi CT image quality, monitor live image uploads, and package verified studies into ZIP archives"
+        title="DICOM & Imaging Studies"
+        subtitle="Link Hitachi CT studies to registered patients, monitor live image uploads, and verify or reject study quality"
         actions={
           <Button
             size="small"
@@ -1084,7 +1078,7 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
           />
           <TableContainer>
             <Table size="small">
-              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell>ZIP / Drive</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
                 {filteredStudies.map((s) => (
                   <TableRow key={s.id} hover>
@@ -1120,7 +1114,6 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                         </Typography>
                       )}
                     </TableCell>
-                    <TableCell>{s.archive_id ? `${s.archive_id} ${s.drive_upload_status ? `(${s.drive_upload_status})` : ''}` : '—'}</TableCell>
                     <TableCell align="right">
                       {s.storage_status === 'Purged' ? (
                         <StatusChip status="Purged" />
@@ -1169,13 +1162,12 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                               Reject
                             </Button>
                           )}
-                          {s.verification_status === 'Verified' && !s.archive_id && <Button size="small" variant="contained" color="secondary" startIcon={<FolderZipIcon />} onClick={() => handleGenerateZip(s.id)}>Create ZIP</Button>}
                         </Stack>
                       )}
                     </TableCell>
                   </TableRow>
                 ))}
-                {studies.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No studies in this queue yet.</TableCell></TableRow>}
+                {studies.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies in this queue yet.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>

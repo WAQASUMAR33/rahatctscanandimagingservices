@@ -757,6 +757,99 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
   );
 }
 
+function useRadiantLauncher() {
+  const [launchingStudyId, setLaunchingStudyId] = useState(null);
+  const [radiantProtocolUrl, setRadiantProtocolUrl] = useState('');
+  const [radiantPatientLabel, setRadiantPatientLabel] = useState('');
+  const [radiantError, setRadiantError] = useState('');
+
+  const openInRadiant = useCallback(async (studyId, patientLabel = '') => {
+    if (!studyId) return;
+    setLaunchingStudyId(studyId);
+    setRadiantError('');
+    setRadiantProtocolUrl('');
+    setRadiantPatientLabel(patientLabel);
+    try {
+      const res = await api.post(`/dicom/studies/${studyId}/radiant-link`);
+      const protocolUrl = res.data?.protocolUrl;
+      if (protocolUrl) {
+        setRadiantProtocolUrl(protocolUrl);
+        window.location.assign(protocolUrl);
+      } else {
+        setRadiantError('Could not generate RadiAnt Desktop launch link.');
+      }
+    } catch (err) {
+      setRadiantError(err.response?.data?.message || 'Failed to prepare CT study for RadiAnt Desktop.');
+    } finally {
+      setLaunchingStudyId(null);
+    }
+  }, []);
+
+  const dismissRadiant = useCallback(() => {
+    setRadiantProtocolUrl('');
+    setRadiantError('');
+  }, []);
+
+  return {
+    launchingStudyId,
+    radiantProtocolUrl,
+    radiantPatientLabel,
+    radiantError,
+    openInRadiant,
+    dismissRadiant,
+  };
+}
+
+function RadiantLaunchBanner({ protocolUrl, patientLabel, error, onDismiss }) {
+  if (!protocolUrl && !error) return null;
+  return (
+    <Box sx={{ mb: 2 }}>
+      {error && (
+        <Alert severity="error" onClose={onDismiss} sx={{ borderRadius: 0 }}>
+          {error}
+        </Alert>
+      )}
+      {protocolUrl && (
+        <Alert
+          severity="warning"
+          sx={{ borderRadius: 0, alignItems: 'center' }}
+          action={
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={<OpenInNewIcon />}
+                onClick={() => window.location.assign(protocolUrl)}
+                sx={{ borderRadius: 0, fontWeight: 700 }}
+              >
+                Launch RadiAnt Now
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                startIcon={<DownloadIcon />}
+                component="a"
+                href="/downloads/RahatCTScan-Desktop-Setup.zip"
+                download
+                sx={{ borderRadius: 0 }}
+              >
+                Download Launcher Setup
+              </Button>
+              <Button size="small" color="inherit" onClick={onDismiss} sx={{ borderRadius: 0 }}>
+                Dismiss
+              </Button>
+            </Stack>
+          }
+        >
+          <strong>Launching RadiAnt Desktop{patientLabel ? ` — ${patientLabel}` : ''}...</strong> If nothing opens on this PC, install <strong>Download Launcher Setup</strong> once, then click <strong>Launch RadiAnt Now</strong>.
+        </Alert>
+      )}
+    </Box>
+  );
+}
+
 export function RadiologistDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
@@ -766,6 +859,7 @@ export function RadiologistDashboardPage() {
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const radiant = useRadiantLauncher();
 
   useEffect(() => {
     Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]).then(([sumRes, ordRes]) => {
@@ -787,18 +881,23 @@ export function RadiologistDashboardPage() {
     <Box>
       <PageHeader
         title="Radiologist Reporting Dashboard"
-        subtitle="Review verified Hitachi CT DICOM studies, author clinical findings, and finalize diagnostic reports"
+        subtitle="Review verified Hitachi CT DICOM studies directly in RadiAnt Desktop, author clinical findings, and finalize diagnostic reports"
         actions={
-          <>
-            <Button variant="contained" onClick={() => router.push('/radiologist/report-editor')}>Open Report Editor</Button>
-            <Button variant="outlined" onClick={() => router.push('/radiologist/dicom-viewer')}>Launch DICOM Viewer</Button>
-          </>
+          <Button variant="contained" onClick={() => router.push('/radiologist/report-editor')}>
+            Open Report Editor
+          </Button>
         }
+      />
+      <RadiantLaunchBanner
+        protocolUrl={radiant.radiantProtocolUrl}
+        patientLabel={radiant.radiantPatientLabel}
+        error={radiant.radiantError}
+        onDismiss={radiant.dismissRadiant}
       />
       {data && (
         <Grid container spacing={2.5} sx={{ mb: 3 }}>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Assigned to Me" value={data.assignedToMe || 0} icon={<AssignmentIndIcon />} onClick={() => router.push('/radiologist/assigned')} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" onClick={() => router.push('/radiologist/dicom-viewer')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" onClick={() => router.push('/radiologist/assigned')} /></Grid>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="My Draft Reports" value={data.draftReports || 0} icon={<DraftsIcon />} color="warning.main" onClick={() => router.push('/radiologist/draft-reports')} /></Grid>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Finalized Reports" value={data.finalizedReports || 0} subtitle={`Center total: ${data.totalFinalized || 0}`} icon={<FactCheckIcon />} color="success.main" onClick={() => router.push('/radiologist/finalized-reports')} /></Grid>
         </Grid>
@@ -853,8 +952,19 @@ export function RadiologistDashboardPage() {
                     <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.8} justifyContent="flex-end">
-                        {o.study_db_id && <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => router.push(`/radiologist/dicom-viewer?studyId=${o.study_db_id}`)}>Images</Button>}
-                        <Button size="small" variant="contained" startIcon={<EditNoteIcon />} onClick={() => router.push(`/radiologist/report-editor?orderId=${o.id}`)}>Report</Button>
+                        <Tooltip title={o.study_db_id ? 'Open CT study directly in RadiAnt DICOM Viewer Desktop' : 'Awaiting CT scan images'}>
+                          <span>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              startIcon={<OpenInNewIcon />}
+                              disabled={!o.study_db_id || radiant.launchingStudyId === o.study_db_id}
+                              onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
+                            >
+                              {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
+                            </Button>
+                          </span>
+                        </Tooltip>
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -880,6 +990,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const radiant = useRadiantLauncher();
 
   useEffect(() => {
     if (mode === 'downloads') {
@@ -966,6 +1077,12 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
+      <RadiantLaunchBanner
+        protocolUrl={radiant.radiantProtocolUrl}
+        patientLabel={radiant.radiantPatientLabel}
+        error={radiant.radiantError}
+        onDismiss={radiant.dismissRadiant}
+      />
       <Card>
         <CardContent>
           <PatientFilterBar
@@ -1020,7 +1137,17 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                     <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={1} justifyContent="flex-end">
-                        {o.study_db_id && <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => router.push(`/radiologist/dicom-viewer?studyId=${o.study_db_id}`)}>View Images</Button>}
+                        {o.study_db_id && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<OpenInNewIcon />}
+                            disabled={radiant.launchingStudyId === o.study_db_id}
+                            onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
+                          >
+                            {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
+                          </Button>
+                        )}
                         <Button size="small" variant="contained" startIcon={<EditNoteIcon />} onClick={() => router.push(`/radiologist/report-editor?orderId=${o.id}`)}>
                           {o.report_status === 'Draft' ? 'Resume Draft' : 'Write Report'}
                         </Button>
@@ -1716,6 +1843,12 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
+      <RadiantLaunchBanner
+        protocolUrl={radiant.radiantProtocolUrl}
+        patientLabel={radiant.radiantPatientLabel}
+        error={radiant.radiantError}
+        onDismiss={radiant.dismissRadiant}
+      />
       <Card>
         <CardContent>
           <PatientFilterBar

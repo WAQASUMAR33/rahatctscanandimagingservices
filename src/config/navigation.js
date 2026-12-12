@@ -9,8 +9,6 @@ import EngineeringIcon from '@mui/icons-material/Engineering';
 import MedicalInformationIcon from '@mui/icons-material/MedicalInformation';
 import LocalHospitalIcon from '@mui/icons-material/LocalHospital';
 import RouterIcon from '@mui/icons-material/Router';
-import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary';
-import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import DescriptionIcon from '@mui/icons-material/Description';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import InsightsIcon from '@mui/icons-material/Insights';
@@ -25,9 +23,6 @@ import PrintIcon from '@mui/icons-material/Print';
 import InventoryIcon from '@mui/icons-material/Inventory';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentInd';
 import ScannerIcon from '@mui/icons-material/Scanner';
-import VerifiedIcon from '@mui/icons-material/Verified';
-import FolderZipIcon from '@mui/icons-material/FolderZip';
-import VisibilityIcon from '@mui/icons-material/Visibility';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import DraftsIcon from '@mui/icons-material/Drafts';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -43,8 +38,6 @@ export const ROLE_NAVIGATION = {
     { label: 'Radiologist Management', path: '/admin/radiologists', icon: MedicalInformationIcon },
     { label: 'Referred Doctors', path: '/admin/referred-doctors', icon: LocalHospitalIcon },
     { label: 'DICOM Management', path: '/admin/dicom', icon: RouterIcon },
-    { label: 'Image Management', path: '/admin/images', icon: PhotoLibraryIcon },
-    { label: 'Google Drive Management', path: '/admin/google-drive', icon: CloudUploadIcon },
     { label: 'Reports', path: '/admin/reports', icon: DescriptionIcon },
     { label: 'Financial Management', path: '/admin/financials', icon: AccountBalanceWalletIcon },
     { label: 'Analytics', path: '/admin/analytics', icon: InsightsIcon },
@@ -66,20 +59,13 @@ export const ROLE_NAVIGATION = {
   Technician: [
     { label: 'Dashboard', path: '/technician/dashboard', icon: DashboardIcon },
     { label: 'New Patient List', path: '/technician/new-patients', icon: PeopleIcon },
-    { label: 'Assigned Patients', path: '/technician/assigned', icon: AssignmentIndIcon },
-    { label: 'Pending Scans', path: '/technician/pending-scans', icon: PendingActionsIcon },
     { label: 'Scan Processing', path: '/technician/scan-processing', icon: ScannerIcon },
     { label: 'DICOM Studies', path: '/technician/dicom-studies', icon: RouterIcon },
-    { label: 'Image Verification', path: '/technician/image-verification', icon: VerifiedIcon },
     { label: 'Completed Reports', path: '/technician/completed-reports', icon: TaskAltIcon },
-    { label: 'ZIP Archive Management', path: '/technician/zip-archives', icon: FolderZipIcon },
-    { label: 'Google Drive Uploads', path: '/technician/drive-uploads', icon: CloudUploadIcon },
-    { label: 'Upload History', path: '/technician/upload-history', icon: HistoryIcon },
   ],
   Radiologist: [
     { label: 'Dashboard', path: '/radiologist/dashboard', icon: DashboardIcon },
     { label: 'Assigned Patients', path: '/radiologist/assigned', icon: AssignmentIndIcon },
-    { label: 'DICOM Viewer', path: '/radiologist/dicom-viewer', icon: VisibilityIcon },
     { label: 'Report Editor', path: '/radiologist/report-editor', icon: EditNoteIcon },
     { label: 'Draft Reports', path: '/radiologist/draft-reports', icon: DraftsIcon },
     { label: 'Finalized Reports', path: '/radiologist/finalized-reports', icon: CheckCircleOutlineIcon },

@@ -59,6 +59,7 @@ import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
 import DeletePatientDialog from '@/components/DeletePatientDialog';
+import AdminEditPatientDialog from '@/components/AdminEditPatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -848,8 +849,6 @@ export function PatientListPage() {
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
-  const [editForm, setEditForm] = useState({});
-  const [savingEdit, setSavingEdit] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingPatient, setDeletingPatient] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
@@ -871,36 +870,11 @@ export function PatientListPage() {
   };
 
   const openEditPatient = (p) => {
-    setEditTarget(p);
-    setEditForm({
-      full_name: p.full_name || '',
-      guardian_relation: p.guardian_relation || (p.gender === 'Female' ? 'D/O' : 'S/O'),
-      guardian_name: p.guardian_name || '',
-      age: p.age ?? '',
-      gender: p.gender || 'Male',
-      phone: p.phone || '',
-      cnic_or_id: p.cnic_or_id || '',
-      address: p.address || '',
-      referred_by: p.referred_by || '',
-      clinical_history: p.clinical_history || '',
+    if (!isAdmin) return;
+    setEditTarget({
+      patientDbId: p.id,
+      initialOrderId: p.latest_order_db_id || null,
     });
-  };
-
-  const handleSaveEdit = async (e) => {
-    e.preventDefault();
-    if (!editTarget) return;
-    setSavingEdit(true);
-    try {
-      const res = await api.patch(`/patients/${editTarget.id}`, editForm);
-      setSnackbar({ open: true, message: res.data.message || 'Patient updated.', severity: 'success' });
-      setEditTarget(null);
-      setSelectedPatient(null);
-      load();
-    } catch (err) {
-      setSnackbar({ open: true, message: err.response?.data?.message || 'Update failed.', severity: 'error' });
-    } finally {
-      setSavingEdit(false);
-    }
   };
 
   const load = useCallback(async () => {
@@ -1117,14 +1091,16 @@ export function PatientListPage() {
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          startIcon={<EditIcon />}
-                          onClick={() => openEditPatient(p)}
-                        >
-                          Edit
-                        </Button>
+                        {isAdmin && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<EditIcon />}
+                            onClick={() => openEditPatient(p)}
+                          >
+                            Edit
+                          </Button>
+                        )}
                         <Button
                           size="small"
                           variant="outlined"
@@ -1342,9 +1318,9 @@ export function PatientListPage() {
           )}
         </DialogContent>
         <DialogActions>
-          {selectedPatient && (
+          {isAdmin && selectedPatient && (
             <Button variant="outlined" startIcon={<EditIcon />} onClick={() => openEditPatient(selectedPatient)}>
-              Edit Patient / Guardian
+              Edit Full Record
             </Button>
           )}
           <Button variant="contained" onClick={() => setSelectedPatient(null)}>
@@ -1353,136 +1329,20 @@ export function PatientListPage() {
         </DialogActions>
       </Dialog>
 
-      {/* Edit Patient & Guardian Information Dialog */}
-      <Dialog open={Boolean(editTarget)} onClose={() => !savingEdit && setEditTarget(null)} maxWidth="sm" fullWidth>
-        <Box component="form" onSubmit={handleSaveEdit}>
-          <DialogTitle>
-            Edit Patient Information — {editTarget?.patient_id}
-          </DialogTitle>
-          <DialogContent dividers>
-            <Grid container spacing={2} sx={{ mt: 0.2 }}>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  required
-                  size="small"
-                  label="Patient Full Name"
-                  value={editForm.full_name || ''}
-                  onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <TextField
-                  fullWidth
-                  required
-                  size="small"
-                  type="number"
-                  label="Age (Years)"
-                  inputProps={{ min: 0, max: 130 }}
-                  value={editForm.age ?? ''}
-                  onChange={(e) => setEditForm({ ...editForm, age: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <SearchableSelect
-                  required
-                  label="Gender"
-                  value={editForm.gender || 'Male'}
-                  onChange={(val) => setEditForm({ ...editForm, gender: val })}
-                  options={[
-                    { value: 'Male', label: 'Male' },
-                    { value: 'Female', label: 'Female' },
-                    { value: 'Other', label: 'Other' },
-                  ]}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 4 }}>
-                <SearchableSelect
-                  label="Relation (S/O, D/O, W/O)"
-                  value={editForm.guardian_relation || 'S/O'}
-                  onChange={(val) => setEditForm({ ...editForm, guardian_relation: val })}
-                  options={[
-                    { value: 'S/O', label: 'S/O — Son of' },
-                    { value: 'D/O', label: 'D/O — Daughter of' },
-                    { value: 'W/O', label: 'W/O — Wife of' },
-                    { value: 'C/O', label: 'C/O — Care of' },
-                  ]}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 8 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label={
-                    editForm.guardian_relation === 'W/O'
-                      ? 'Husband Name'
-                      : editForm.guardian_relation === 'C/O'
-                        ? 'Guardian / Care Of Name'
-                        : 'Father / Guardian Name'
-                  }
-                  placeholder="Enter father, husband, or guardian name"
-                  value={editForm.guardian_name || ''}
-                  onChange={(e) => setEditForm({ ...editForm, guardian_name: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  required
-                  size="small"
-                  label="Contact Phone"
-                  value={editForm.phone || ''}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="CNIC / National ID"
-                  value={editForm.cnic_or_id || ''}
-                  onChange={(e) => setEditForm({ ...editForm, cnic_or_id: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="Address / City"
-                  value={editForm.address || ''}
-                  onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="Referred By Doctor"
-                  value={editForm.referred_by || ''}
-                  onChange={(e) => setEditForm({ ...editForm, referred_by: e.target.value })}
-                />
-              </Grid>
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  multiline
-                  rows={2}
-                  label="Clinical History / Indication"
-                  value={editForm.clinical_history || ''}
-                  onChange={(e) => setEditForm({ ...editForm, clinical_history: e.target.value })}
-                />
-              </Grid>
-            </Grid>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setEditTarget(null)} disabled={savingEdit}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={savingEdit}>
-              {savingEdit ? 'Saving...' : 'Save Changes'}
-            </Button>
-          </DialogActions>
-        </Box>
-      </Dialog>
+      {/* Admin-Only Full Patient Record Editor Dialog */}
+      {isAdmin && (
+        <AdminEditPatientDialog
+          open={Boolean(editTarget)}
+          patientDbId={editTarget?.patientDbId}
+          initialOrderId={editTarget?.initialOrderId}
+          onClose={() => setEditTarget(null)}
+          onSaved={(msg) => {
+            setSnackbar({ open: true, message: msg, severity: 'success' });
+            setSelectedPatient(null);
+            load();
+          }}
+        />
+      )}
 
       <DeletePatientDialog
         patient={deleteTarget}

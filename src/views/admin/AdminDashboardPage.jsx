@@ -11,6 +11,7 @@ import {
   CircularProgress,
   Grid2 as Grid,
   Snackbar,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -26,6 +27,7 @@ import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import RouterIcon from '@mui/icons-material/Router';
 import DescriptionIcon from '@mui/icons-material/Description';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import api from '@/services/api';
 import PageHeader from '@/components/PageHeader';
@@ -33,6 +35,7 @@ import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import DeletePatientDialog from '@/components/DeletePatientDialog';
+import AdminEditPatientDialog from '@/components/AdminEditPatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useBranding } from '@/context/BrandingContext';
 import { formatCurrency, formatDateTime } from '@/utils/format';
@@ -48,6 +51,7 @@ export default function AdminDashboardPage() {
   const [patientDateTo, setPatientDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingPatient, setDeletingPatient] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
@@ -98,12 +102,10 @@ export default function AdminDashboardPage() {
   }
 
   const pipelineTiles = [
-    { label: 'Pending Scans', value: data?.orders?.pendingScans || 0, color: '#b45309', bg: '#fffbeb', border: '#fde68a', path: '/admin/patients' },
     { label: 'Ready for Reporting', value: data?.orders?.readyForReporting || 0, color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', path: '/admin/reports' },
     { label: 'Draft Reports', value: data?.reports?.draftCount || 0, color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', path: '/admin/reports' },
     { label: 'Ready Reports', value: data?.orders?.readyReports || 0, color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4', path: '/admin/reports' },
     { label: 'Collected', value: data?.orders?.collectedReports || 0, color: '#15803d', bg: '#ecfdf5', border: '#bbf7d0', path: '/admin/patients' },
-    { label: 'Drive Uploads', value: data?.uploads?.completed || 0, color: '#0b5574', bg: '#ecfeff', border: '#a5f3fc', path: '/admin/drive' },
   ];
 
   return (
@@ -247,8 +249,7 @@ export default function AdminDashboardPage() {
                           <Typography variant="caption" color="text.secondary">
                             DICOM Studies: <strong>{data.studies?.total || 0}</strong> total ·{' '}
                             <strong>{data.studies?.unmatchedCount || 0}</strong> unmatched ·{' '}
-                            <strong>{data.studies?.verifiedCount || 0}</strong> verified ·{' '}
-                            <strong>{data.archives || 0}</strong> ZIP archives
+                            <strong>{data.studies?.verifiedCount || 0}</strong> verified
                           </Typography>
                         </Box>
                       </Grid>
@@ -286,7 +287,7 @@ export default function AdminDashboardPage() {
                   </Box>
                   <Grid container spacing={1.5}>
                     {pipelineTiles.map((tile) => (
-                      <Grid key={tile.label} size={{ xs: 6, sm: 4 }}>
+                      <Grid key={tile.label} size={{ xs: 6 }}>
                         <Box
                           role="button"
                           tabIndex={0}
@@ -383,23 +384,38 @@ export default function AdminDashboardPage() {
                         </TableCell>
                         <TableCell>{formatDateTime(o.created_at)}</TableCell>
                         <TableCell align="right">
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
-                            startIcon={<DeleteOutlineIcon />}
-                            onClick={() =>
-                              setDeleteTarget({
-                                dbId: o.patient_db_id,
-                                patient_id: o.patient_id,
-                                full_name: o.patient_name,
-                                phone: o.phone,
-                                order_id: o.order_id,
-                              })
-                            }
-                          >
-                            Delete
-                          </Button>
+                          <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<EditIcon />}
+                              onClick={() =>
+                                setEditTarget({
+                                  patientDbId: o.patient_db_id,
+                                  initialOrderId: o.id,
+                                })
+                              }
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="error"
+                              startIcon={<DeleteOutlineIcon />}
+                              onClick={() =>
+                                setDeleteTarget({
+                                  dbId: o.patient_db_id,
+                                  patient_id: o.patient_id,
+                                  full_name: o.patient_name,
+                                  phone: o.phone,
+                                  order_id: o.order_id,
+                                })
+                              }
+                            >
+                              Delete
+                            </Button>
+                          </Stack>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -465,6 +481,17 @@ export default function AdminDashboardPage() {
           </Card>
         </>
       )}
+      <AdminEditPatientDialog
+        open={Boolean(editTarget)}
+        patientDbId={editTarget?.patientDbId}
+        initialOrderId={editTarget?.initialOrderId}
+        onClose={() => setEditTarget(null)}
+        onSaved={(msg) => {
+          setSnackbar({ open: true, message: msg, severity: 'success' });
+          loadDashboard();
+        }}
+      />
+
       <DeletePatientDialog
         patient={deleteTarget}
         deleting={deletingPatient}

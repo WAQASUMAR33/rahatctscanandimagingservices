@@ -22,8 +22,6 @@ const AdminSettingsPage = dynamic(() => import('@/views/admin/AdminOperationsPag
 const AdminStaffOversightPage = dynamic(() => import('@/views/admin/AdminOperationsPages').then((m) => m.AdminStaffOversightPage), { loading });
 const PatientListPage = dynamic(() => import('@/views/reception/ReceptionPages').then((m) => m.PatientListPage), { loading });
 const ReceptionReportsPage = dynamic(() => import('@/views/reception/ReceptionPages').then((m) => m.ReceptionReportsPage), { loading });
-const TechnicianDicomStudiesPage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianDicomStudiesPage), { loading });
-const TechnicianArchivesDrivePage = dynamic(() => import('@/views/technician/TechnicianPages').then((m) => m.TechnicianArchivesDrivePage), { loading });
 
 export default function AdminSectionPage() {
   const params = useParams();
@@ -67,10 +65,6 @@ export default function AdminSectionPage() {
         return <ReferredDoctorsPage />;
       case 'dicom':
         return <DicomManagementPage />;
-      case 'images':
-        return <TechnicianDicomStudiesPage mode="studies" />;
-      case 'google-drive':
-        return <TechnicianArchivesDrivePage mode="admin-drive" />;
       case 'reports':
         return <ReceptionReportsPage mode="admin" />;
       case 'financials':
