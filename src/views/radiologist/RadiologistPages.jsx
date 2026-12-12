@@ -1843,12 +1843,6 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
-      <RadiantLaunchBanner
-        protocolUrl={radiant.radiantProtocolUrl}
-        patientLabel={radiant.radiantPatientLabel}
-        error={radiant.radiantError}
-        onDismiss={radiant.dismissRadiant}
-      />
       <Card>
         <CardContent>
           <PatientFilterBar

@@ -971,39 +971,6 @@ export async function PATCH(request, context) {
     }
   }
 
-  // GET /api/patients/:id — ADMIN ONLY: full patient + orders + dropdown options for complete editing
-  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
-    const auth = await requireAuth(request, ['Admin']);
-    if (auth.error) return auth.error;
-    try {
-      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
-      const patientDbId = Number(slug[0]);
-      const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
-      if (!patient) {
-        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
-      }
-      const [[orders], [tests], [doctors], [staff]] = await Promise.all([
-        pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
-        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
-        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
-        pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
-      ]);
-      await attachOrderTests(orders, 'id');
-      return NextResponse.json({
-        patient,
-        orders,
-        tests,
-        doctors,
-        technicians: staff.filter((u) => u.role === 'Technician'),
-        radiologists: staff.filter((u) => u.role === 'Radiologist'),
-        authorizers: staff.filter((u) => u.role === 'Admin'),
-      });
-    } catch (err) {
-      console.error('[Patients] Admin detail error:', err);
-      return NextResponse.json({ message: 'Failed to load full patient record.' }, { status: 500 });
-    }
-  }
-
   return NextResponse.json({ message: 'Not found.' }, { status: 404 });
 }
 
@@ -1117,39 +1084,6 @@ export async function DELETE(request, context) {
       return NextResponse.json({ message: 'Failed to delete patient record.' }, { status: 500 });
     } finally {
       connection.release();
-    }
-  }
-
-  // GET /api/patients/:id — ADMIN ONLY: full patient + orders + dropdown options for complete editing
-  if (slug.length === 1 && /^\d+$/.test(slug[0])) {
-    const auth = await requireAuth(request, ['Admin']);
-    if (auth.error) return auth.error;
-    try {
-      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
-      const patientDbId = Number(slug[0]);
-      const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
-      if (!patient) {
-        return NextResponse.json({ message: 'Patient record not found.' }, { status: 404 });
-      }
-      const [[orders], [tests], [doctors], [staff]] = await Promise.all([
-        pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
-        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
-        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
-        pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
-      ]);
-      await attachOrderTests(orders, 'id');
-      return NextResponse.json({
-        patient,
-        orders,
-        tests,
-        doctors,
-        technicians: staff.filter((u) => u.role === 'Technician'),
-        radiologists: staff.filter((u) => u.role === 'Radiologist'),
-        authorizers: staff.filter((u) => u.role === 'Admin'),
-      });
-    } catch (err) {
-      console.error('[Patients] Admin detail error:', err);
-      return NextResponse.json({ message: 'Failed to load full patient record.' }, { status: 500 });
     }
   }
 
