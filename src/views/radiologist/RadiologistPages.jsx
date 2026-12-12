@@ -1076,7 +1076,7 @@ export function DicomViewerPage() {
     setLoadingStudy(true);
     setStudyLoadError('');
     api
-      .get(`/dicom/studies/${selectedId}`)
+      .get(`/dicom/studies/${selectedId}`, { timeout: 90000 })
       .then((res) => {
         if (active) setStudyDetail(res.data);
       })

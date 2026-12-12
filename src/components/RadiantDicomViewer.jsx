@@ -55,6 +55,7 @@ import {
   renderHuToCanvas,
   sampleHuAt,
 } from '@/lib/dicom/dcmParser';
+import { downloadStudyAsClientZip } from '@/lib/dicom/clientZipDownloader';
 
 const CT_WINDOW_PRESETS = [
   { id: 'default', key: 'F2', label: 'Default / Auto', shortLabel: 'Auto', ww: 400, wl: 40, brightness: 100, contrast: 110 },
@@ -227,7 +228,8 @@ export default function RadiantDicomViewer({
   const [huMode, setHuMode] = useState(true);
   const [fovCalibrated, setFovCalibrated] = useState(false);
   const [preparingZip, setPreparingZip] = useState(false);
-  const [generatedArchive, setGeneratedArchive] = useState(null);
+  const [zipProgress, setZipProgress] = useState(null);
+  const zipAbortRef = useRef(null);
   const [zipError, setZipError] = useState('');
   const [launchingRadiant, setLaunchingRadiant] = useState(false);
   const [radiantNotice, setRadiantNotice] = useState('');
@@ -354,7 +356,6 @@ export default function RadiantDicomViewer({
   useEffect(() => {
     setSelectedSeriesKey('ALL');
     setFovCalibrated(false);
-    setGeneratedArchive(null);
     setZipError('');
     setRadiantNotice('');
     setRadiantProtocolUrl('');
@@ -625,7 +626,7 @@ export default function RadiantDicomViewer({
     }
   }, []);
 
-  const latestArchive = generatedArchive || archives.find((a) => a.storage_status !== 'Purged') || null;
+  const latestArchive = archives.find((a) => a.storage_status !== 'Purged') || null;
   const activePresetObj = CT_WINDOW_PRESETS.find((p) => p.id === activeVp.preset) || null;
 
   const handleOpenInRadiant = async () => {
@@ -658,27 +659,59 @@ export default function RadiantDicomViewer({
     if (!study?.id || study.storage_status === 'Purged' || preparingZip) return;
     setZipError('');
 
-    // If an active ZIP archive already exists, trigger instant download
+    // If an active ZIP archive already exists on Hostinger, download it immediately
     if (latestArchive?.id && latestArchive.storage_status !== 'Purged') {
       window.location.href = getAuthFileUrl(`/dicom/archives/${latestArchive.id}/download`);
       return;
     }
 
-    // Otherwise generate the complete study ZIP on the server and download automatically
+    // Stream pure .dcm slices directly from Hostinger into a local ZIP (never times out even on 1GB+ studies!)
+    const sourceFiles = dcmFiles.length > 0 ? dcmFiles : allFiles;
+    if (sourceFiles.length === 0) {
+      setZipError('No DICOM files available to download.');
+      return;
+    }
+
+    const safePatient = String(study.patient_name || study.patient_name_dicom || `Study_${study.id}`)
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 42) || 'CT_STUDY';
+    const zipFileName = `${safePatient}_CT_DICOM.zip`;
+    const seenNames = new Map();
+    const items = sourceFiles.map((f, idx) => {
+      const serPrefix = f.series_number != null ? `S${String(f.series_number).padStart(2, '0')}_` : '';
+      const rawBase = (f.original_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const withExt = /\.dcm$/i.test(rawBase) || (f.mime_type || '').startsWith('image/') ? rawBase : `${rawBase}.dcm`;
+      const base = `${serPrefix}${String(idx + 1).padStart(4, '0')}_${withExt}`;
+      const count = seenNames.get(base) || 0;
+      seenNames.set(base, count + 1);
+      const uniqueName = count > 0 ? base.replace(/(\.[^.]+)?$/, `_${count}$1`) : base;
+      const url = getFileUrl(f);
+      const absUrl = /^https?:\/\//i.test(url) ? url : `${window.location.origin}${url.startsWith('/') ? '' : '/'}${url}`;
+      return { name: uniqueName, size: Number(f.file_size || 0), url: absUrl };
+    });
+
+    const controller = new AbortController();
+    zipAbortRef.current = controller;
     setPreparingZip(true);
+    setZipProgress({ completed: 0, total: items.length, bytes: 0, totalBytes: items.reduce((s, it) => s + it.size, 0) });
+
     try {
-      const res = await api.post(`/dicom/studies/${study.id}/zip`, {}, { timeout: 180000 });
-      const archive = res.data?.archive;
-      if (archive?.id) {
-        setGeneratedArchive(archive);
-        window.location.href = getAuthFileUrl(`/dicom/archives/${archive.id}/download`);
-      } else {
-        setZipError('ZIP archive could not be prepared.');
-      }
+      await downloadStudyAsClientZip({
+        zipFileName,
+        items,
+        concurrency: 6,
+        signal: controller.signal,
+        onProgress: (p) => setZipProgress(p),
+      });
     } catch (err) {
-      setZipError(err.response?.data?.message || 'Failed to prepare study ZIP archive.');
+      if (err?.name !== 'AbortError') {
+        setZipError(err?.message || 'Failed to package study ZIP archive.');
+      }
     } finally {
+      zipAbortRef.current = null;
       setPreparingZip(false);
+      setZipProgress(null);
     }
   };
 
@@ -845,7 +878,9 @@ export default function RadiantDicomViewer({
                     '&.Mui-disabled': { color: '#94a3b8', borderColor: '#334155' },
                   }}
                 >
-                  {preparingZip ? 'Packaging ZIP...' : 'Download ZIP'}
+                  {preparingZip && zipProgress
+                    ? `ZIP ${Math.round((zipProgress.completed / Math.max(1, zipProgress.total)) * 100)}%`
+                    : 'Download ZIP'}
                 </Button>
               </span>
             </Tooltip>

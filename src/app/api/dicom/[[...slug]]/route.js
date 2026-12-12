@@ -243,37 +243,45 @@ export async function GET(request, context) {
 
       const [[files], [archives], [uploads]] = await Promise.all([
         pool.query(
-          'SELECT * FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
+          'SELECT id, original_name, file_name, file_path, mime_type, file_size, sop_instance_uid, series_uid, series_number, series_description, slice_number FROM dicom_study_files WHERE study_db_id = ? ORDER BY COALESCE(series_number, 0) ASC, slice_number ASC, id ASC',
           [id]
         ),
         pool.query('SELECT * FROM zip_archives WHERE study_db_id = ? ORDER BY id DESC', [id]),
         pool.query('SELECT * FROM drive_uploads WHERE study_db_id = ? ORDER BY id DESC', [id]),
       ]);
 
-      // Pre-sign direct Hostinger URLs (15 min TTL) so viewing 361+ CT slices makes ZERO extra DB connections!
+      // Pre-sign direct Hostinger URLs (60 min TTL) & omit internal columns to cut large-study JSON payload nearly in half
       const enrichedFiles = files.map((f) => {
+        const compact = {
+          id: f.id,
+          original_name: f.original_name || f.file_name,
+          mime_type: f.mime_type,
+          file_size: f.file_size,
+          sop_instance_uid: f.sop_instance_uid,
+          series_uid: f.series_uid,
+          series_number: f.series_number,
+          series_description: f.series_description,
+          slice_number: f.slice_number,
+        };
         if (study.storage_provider === 'hostinger' && study.storage_status !== 'Purged') {
           const isImage = (f.mime_type || '').startsWith('image/');
           try {
-            return {
-              ...f,
-              signed_url: buildHostingerSignedUrl(
-                'download.php',
-                {
-                  action: 'download',
-                  path: f.file_path,
-                  mime: f.mime_type || 'application/octet-stream',
-                  filename: f.original_name || f.file_name,
-                  inline: isImage ? '1' : '0',
-                },
-                900
-              ),
-            };
+            compact.signed_url = buildHostingerSignedUrl(
+              'download.php',
+              {
+                action: 'download',
+                path: f.file_path,
+                mime: f.mime_type || 'application/octet-stream',
+                filename: f.original_name || f.file_name,
+                inline: isImage ? '1' : '0',
+              },
+              3600
+            );
           } catch {
-            return f;
+            // fallback to /api/dicom/files/:id
           }
         }
-        return f;
+        return compact;
       });
 
       await attachOrderTests([study], 'order_db_id', { includeFees: false });

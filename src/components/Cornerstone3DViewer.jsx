@@ -59,6 +59,7 @@ import {
   CS_CT_WINDOW_PRESETS,
   ensureCornerstoneReady,
 } from '@/lib/dicom/cornerstoneSetup';
+import { downloadStudyAsClientZip } from '@/lib/dicom/clientZipDownloader';
 
 const VIEW_MODES = [
   { id: 'stack', label: '2D Stack', icon: LayersIcon, desc: 'Fast GPU 16-bit CT slice viewer' },
@@ -142,6 +143,9 @@ export default function Cornerstone3DViewer({
   const { branding } = useBranding();
   const containerRef = useRef(null);
   const instanceIdRef = useRef(`cs_${Math.random().toString(36).slice(2, 9)}`);
+  const engineSeqRef = useRef(0);
+  const activeEngineIdsRef = useRef({ engineId: '', stackTgId: '', mprTgId: '', vr3dTgId: '' });
+  const zipAbortRef = useRef(null);
 
   // DOM refs for viewports
   const stackElRef = useRef(null);
@@ -244,34 +248,43 @@ export default function Cornerstone3DViewer({
   const [presetAnchor, setPresetAnchor] = useState(null);
   const [vrPresetAnchor, setVrPresetAnchor] = useState(null);
   const [blendAnchor, setBlendAnchor] = useState(null);
+  const [zipMenuAnchor, setZipMenuAnchor] = useState(null);
 
-  // RadiAnt Launch & ZIP state
+  // RadiAnt Launch & Streaming ZIP state
   const [launchingRadiant, setLaunchingRadiant] = useState(false);
   const [radiantNotice, setRadiantNotice] = useState('');
   const [radiantProtocolUrl, setRadiantProtocolUrl] = useState('');
   const [preparingZip, setPreparingZip] = useState(false);
-  const [generatedArchive, setGeneratedArchive] = useState(null);
+  const [zipProgress, setZipProgress] = useState(null); // { completed, total, bytes, totalBytes, label }
   const [zipError, setZipError] = useState('');
 
-  // Reset series selection when study changes
+  // Reset per-study transient UI state when study changes
   useEffect(() => {
-    setSelectedSeriesKey(defaultSeriesKey);
+    setSelectedSeriesKey('');
     setViewMode('stack');
     setActivePresetId('default');
+    setCurrentSliceIdx(0);
     setInvertOn(false);
     setBlendMode('COMPOSITE');
     setSlabThickness(0);
     setCinePlaying(false);
     setViewerError('');
-    setGeneratedArchive(null);
     setZipError('');
     setRadiantNotice('');
     setRadiantProtocolUrl('');
-  }, [study?.id, defaultSeriesKey]);
+  }, [study?.id]);
+
+  // Synchronously resolve effective series key so switching studies never triggers a stale-series double-init race
+  const effectiveSeriesKey = useMemo(() => {
+    if (selectedSeriesKey && seriesList.some((s) => s.key === selectedSeriesKey)) {
+      return selectedSeriesKey;
+    }
+    return defaultSeriesKey;
+  }, [selectedSeriesKey, seriesList, defaultSeriesKey]);
 
   const activeSeries = useMemo(
-    () => seriesList.find((s) => s.key === selectedSeriesKey) || seriesList[0] || null,
-    [seriesList, selectedSeriesKey]
+    () => seriesList.find((s) => s.key === effectiveSeriesKey) || seriesList[0] || null,
+    [seriesList, effectiveSeriesKey]
   );
 
   const seriesFiles = useMemo(() => activeSeries?.files || [], [activeSeries]);
@@ -282,7 +295,6 @@ export default function Cornerstone3DViewer({
 
   const activeFile = seriesFiles[Math.min(currentSliceIdx, Math.max(0, seriesFiles.length - 1))] || null;
   const activePresetObj = CS_CT_WINDOW_PRESETS.find((p) => p.id === activePresetId) || CS_CT_WINDOW_PRESETS[0];
-  const latestArchive = generatedArchive || archives.find((a) => a.storage_status !== 'Purged') || null;
 
   // Initialize Cornerstone3D singleton once
   useEffect(() => {
@@ -334,9 +346,8 @@ export default function Cornerstone3DViewer({
       const { tools } = mods;
       const { ToolGroupManager, Enums: ToolEnums } = tools;
       const primaryBtn = ToolEnums.MouseBindings.Primary;
-      const baseId = instanceIdRef.current;
-
-      const tgIds = [`${baseId}_stack`, `${baseId}_mpr`];
+      const { stackTgId, mprTgId } = activeEngineIdsRef.current;
+      const tgIds = [stackTgId, mprTgId].filter(Boolean);
       const allPrimaryCandidates = [
         tools.WindowLevelTool.toolName,
         tools.StackScrollTool.toolName,
@@ -560,10 +571,12 @@ export default function Cornerstone3DViewer({
     const { ToolGroupManager, Enums: ToolEnums } = tools;
 
     const baseId = instanceIdRef.current;
-    const engineId = `${baseId}_engine`;
-    const stackTgId = `${baseId}_stack`;
-    const mprTgId = `${baseId}_mpr`;
-    const vr3dTgId = `${baseId}_vr3d`;
+    const seq = ++engineSeqRef.current;
+    const engineId = `${baseId}_engine_${seq}`;
+    const stackTgId = `${baseId}_stack_${seq}`;
+    const mprTgId = `${baseId}_mpr_${seq}`;
+    const vr3dTgId = `${baseId}_vr3d_${seq}`;
+    activeEngineIdsRef.current = { engineId, stackTgId, mprTgId, vr3dTgId };
 
     const cleanupEngine = () => {
       try {
@@ -581,7 +594,7 @@ export default function Cornerstone3DViewer({
       } catch {
         // ignore
       }
-      if (engineRef.current) {
+      if (engineRef.current && engineRef.current.id === engineId) {
         try {
           engineRef.current.destroy();
         } catch {
@@ -591,7 +604,14 @@ export default function Cornerstone3DViewer({
       }
     };
 
-    cleanupEngine();
+    if (engineRef.current) {
+      try {
+        engineRef.current.destroy();
+      } catch {
+        // ignore
+      }
+      engineRef.current = null;
+    }
     setViewerError('');
     setViewportLoading(true);
     setVolumeProgress(null);
@@ -905,7 +925,7 @@ export default function Cornerstone3DViewer({
       cleanupEngine();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engineReady, study?.id, study?.storage_status, selectedSeriesKey, viewMode, seriesImageIds]);
+  }, [engineReady, study?.id, study?.storage_status, effectiveSeriesKey, viewMode, seriesImageIds]);
 
   // Sync active tool changes cleanly without rebuilding viewports
   useEffect(() => {
@@ -1138,28 +1158,71 @@ export default function Cornerstone3DViewer({
     }
   };
 
-  // Download Complete Study ZIP
-  const handleDownloadStudyZip = async () => {
+  // Streaming Client-Side Direct ZIP Downloader (6x parallel direct from Hostinger — zero server timeout, works for 1GB+ studies!)
+  const handleDownloadStreamingZip = async (scope = 'full') => {
+    setZipMenuAnchor(null);
     if (!study?.id || study.storage_status === 'Purged' || preparingZip) return;
     setZipError('');
-    if (latestArchive?.id && latestArchive.storage_status !== 'Purged') {
-      window.location.href = getAuthFileUrl(`/dicom/archives/${latestArchive.id}/download`);
+
+    const sourceFiles = scope === 'series' && seriesFiles.length > 0 ? seriesFiles : dcmFiles.length > 0 ? dcmFiles : allFiles;
+    if (sourceFiles.length === 0) {
+      setZipError('No DICOM slices available to download.');
       return;
     }
+
+    const safePatient = String(study.patient_name || study.patient_name_dicom || `Study_${study.id}`)
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 42) || 'CT_STUDY';
+    const suffix = scope === 'series' && activeSeries ? `_S${activeSeries.seriesNumber}` : '_ALL_DCM';
+    const zipFileName = `${safePatient}${suffix}.zip`;
+
+    const seenNames = new Map();
+    const items = sourceFiles.map((f, idx) => {
+      const serPrefix = f.series_number != null ? `S${String(f.series_number).padStart(2, '0')}_` : '';
+      const rawBase = (f.original_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const withExt = /\.dcm$/i.test(rawBase) || (f.mime_type || '').startsWith('image/') ? rawBase : `${rawBase}.dcm`;
+      const base = `${serPrefix}${String(idx + 1).padStart(4, '0')}_${withExt}`;
+      const count = seenNames.get(base) || 0;
+      seenNames.set(base, count + 1);
+      const uniqueName = count > 0 ? base.replace(/(\.[^.]+)?$/, `_${count}$1`) : base;
+      return {
+        name: uniqueName,
+        size: Number(f.file_size || 0),
+        url: getAbsoluteUrl(getFileUrl(f)),
+      };
+    });
+
+    const controller = new AbortController();
+    zipAbortRef.current = controller;
     setPreparingZip(true);
+    setZipProgress({
+      completed: 0,
+      total: items.length,
+      bytes: 0,
+      totalBytes: items.reduce((s, it) => s + it.size, 0),
+      label: zipFileName,
+    });
+
     try {
-      const res = await api.post(`/dicom/studies/${study.id}/zip`, {}, { timeout: 180000 });
-      const archive = res.data?.archive;
-      if (archive?.id) {
-        setGeneratedArchive(archive);
-        window.location.href = getAuthFileUrl(`/dicom/archives/${archive.id}/download`);
-      } else {
-        setZipError('ZIP archive could not be prepared.');
+      const res = await downloadStudyAsClientZip({
+        zipFileName,
+        items,
+        concurrency: 6,
+        signal: controller.signal,
+        onProgress: (p) => setZipProgress({ ...p, label: zipFileName }),
+      });
+      if (!res?.cancelled && res?.failed > 0) {
+        setZipError(`Downloaded ${res.completed} of ${items.length} slices (${res.failed} slice(s) could not be fetched).`);
       }
     } catch (err) {
-      setZipError(err.response?.data?.message || 'Failed to prepare study ZIP archive.');
+      if (err?.name !== 'AbortError') {
+        setZipError(err?.message || 'Failed to package study ZIP archive.');
+      }
     } finally {
+      zipAbortRef.current = null;
       setPreparingZip(false);
+      setZipProgress(null);
     }
   };
 
@@ -1365,34 +1428,61 @@ export default function Cornerstone3DViewer({
             </Button>
           )}
           {study && allFiles.length > 0 && study.storage_status !== 'Purged' && (
-            <Tooltip title={zipError || 'Download complete study ZIP archive'} arrow>
-              <span>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={preparingZip}
-                  startIcon={
-                    preparingZip ? (
-                      <CircularProgress size={13} sx={{ color: '#38bdf8' }} />
-                    ) : (
-                      <FolderZipIcon sx={{ fontSize: 15 }} />
-                    )
-                  }
-                  onClick={handleDownloadStudyZip}
-                  sx={{
-                    borderRadius: 0,
-                    fontSize: '0.73rem',
-                    fontWeight: 700,
-                    color: zipError ? '#fca5a5' : '#38bdf8',
-                    borderColor: zipError ? '#ef4444' : 'rgba(56, 189, 248, 0.55)',
-                    bgcolor: 'rgba(56, 189, 248, 0.08)',
-                    '&:hover': { borderColor: '#38bdf8', color: '#f8fafc', bgcolor: 'rgba(56,189,248,0.18)' },
-                  }}
+            <>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={preparingZip}
+                startIcon={
+                  preparingZip ? (
+                    <CircularProgress size={13} sx={{ color: '#38bdf8' }} />
+                  ) : (
+                    <FolderZipIcon sx={{ fontSize: 15 }} />
+                  )
+                }
+                onClick={(e) => setZipMenuAnchor(e.currentTarget)}
+                sx={{
+                  borderRadius: 0,
+                  fontSize: '0.73rem',
+                  fontWeight: 700,
+                  color: zipError ? '#fca5a5' : '#38bdf8',
+                  borderColor: zipError ? '#ef4444' : 'rgba(56, 189, 248, 0.55)',
+                  bgcolor: 'rgba(56, 189, 248, 0.08)',
+                  '&:hover': { borderColor: '#38bdf8', color: '#f8fafc', bgcolor: 'rgba(56,189,248,0.18)' },
+                }}
+              >
+                {preparingZip && zipProgress
+                  ? `ZIP ${Math.round((zipProgress.completed / Math.max(1, zipProgress.total)) * 100)}%`
+                  : 'Download ZIP'}
+              </Button>
+              <Menu
+                anchorEl={zipMenuAnchor}
+                open={Boolean(zipMenuAnchor)}
+                onClose={() => setZipMenuAnchor(null)}
+                PaperProps={{ sx: { borderRadius: 0, bgcolor: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', minWidth: 270 } }}
+              >
+                {activeSeries && seriesFiles.length > 0 && (
+                  <MenuItem
+                    onClick={() => handleDownloadStreamingZip('series')}
+                    sx={{ fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', gap: 2 }}
+                  >
+                    <span>Current Series ({activeSeries.label})</span>
+                    <Typography component="span" sx={{ fontSize: '0.72rem', color: '#34d399', fontFamily: 'monospace' }}>
+                      {seriesFiles.length} .dcm
+                    </Typography>
+                  </MenuItem>
+                )}
+                <MenuItem
+                  onClick={() => handleDownloadStreamingZip('full')}
+                  sx={{ fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', gap: 2 }}
                 >
-                  {preparingZip ? 'Packaging...' : 'Download ZIP'}
-                </Button>
-              </span>
-            </Tooltip>
+                  <span>Full Study (All Pure .DCM)</span>
+                  <Typography component="span" sx={{ fontSize: '0.72rem', color: '#38bdf8', fontFamily: 'monospace' }}>
+                    {dcmFiles.length || allFiles.length} files
+                  </Typography>
+                </MenuItem>
+              </Menu>
+            </>
           )}
           {headerRight}
         </Stack>
@@ -1466,6 +1556,50 @@ export default function Cornerstone3DViewer({
               Dismiss
             </Button>
           </Stack>
+        </Box>
+      )}
+
+      {/* Streaming ZIP Download Progress Banner */}
+      {zipProgress && (
+        <Box sx={{ px: 1.5, py: 0.65, bgcolor: '#071a2b', borderBottom: '1px solid #0284c7' }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.4 }}>
+            <Typography sx={{ fontSize: '0.72rem', color: '#7dd3fc', fontWeight: 700, fontFamily: 'monospace' }}>
+              Packaging {zipProgress.label}: {zipProgress.completed} / {zipProgress.total} slices ({formatBytes(zipProgress.bytes)} / {formatBytes(zipProgress.totalBytes)})
+            </Typography>
+            <Button
+              size="small"
+              color="error"
+              onClick={() => zipAbortRef.current?.abort()}
+              sx={{ minWidth: 'auto', py: 0, px: 0.8, fontSize: '0.7rem', borderRadius: 0 }}
+            >
+              Cancel
+            </Button>
+          </Stack>
+          <LinearProgress
+            variant="determinate"
+            value={Math.min(100, Math.round((zipProgress.completed / Math.max(1, zipProgress.total)) * 100))}
+            sx={{ height: 5, borderRadius: 0, bgcolor: '#0f172a', '& .MuiLinearProgress-bar': { bgcolor: '#38bdf8' } }}
+          />
+        </Box>
+      )}
+
+      {/* Visible Error Bar for ZIP / Launch Errors */}
+      {zipError && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 0.55,
+            bgcolor: 'rgba(239, 68, 68, 0.14)',
+            borderBottom: '1px solid rgba(239, 68, 68, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Typography sx={{ fontSize: '0.73rem', color: '#fca5a5', fontWeight: 600 }}>{zipError}</Typography>
+          <Button size="small" onClick={() => setZipError('')} sx={{ minWidth: 'auto', py: 0, px: 0.8, color: '#fca5a5', fontSize: '0.7rem' }}>
+            Dismiss
+          </Button>
         </Box>
       )}
 
