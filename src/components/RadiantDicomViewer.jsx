@@ -642,7 +642,7 @@ export default function RadiantDicomViewer({
         // Trigger registered Windows protocol handler (rahatradiant://) to open study in RadiAnt Desktop
         window.location.assign(protocolUrl);
         setRadiantNotice(
-          'Study ready for RadiAnt DICOM Viewer Desktop. If RadiAnt did not pop up automatically, click "Launch RadiAnt Now" (or run RahatCTScan-Desktop-Setup.exe once on this PC).'
+          'Launching RadiAnt DICOM Viewer Desktop... If nothing opens on this PC, click "Download Launcher Setup" (one-time install), then click "Launch RadiAnt Now".'
         );
       } else {
         setZipError('Could not generate RadiAnt launch link.');
@@ -893,6 +893,26 @@ export default function RadiantDicomViewer({
                 Launch RadiAnt Now
               </Button>
             )}
+            <Button
+              size="small"
+              variant="outlined"
+              component="a"
+              href="/downloads/RahatCTScan-Desktop-Setup.zip"
+              download="RahatCTScan-Desktop-Setup.zip"
+              startIcon={<DownloadIcon sx={{ fontSize: 14 }} />}
+              sx={{
+                py: 0.2,
+                px: 1,
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                borderRadius: 0,
+                color: '#fde68a',
+                borderColor: 'rgba(250, 204, 21, 0.55)',
+                '&:hover': { borderColor: '#facc15', bgcolor: 'rgba(250, 204, 21, 0.14)' },
+              }}
+            >
+              Download Launcher Setup
+            </Button>
             <Button
               size="small"
               onClick={() => {
