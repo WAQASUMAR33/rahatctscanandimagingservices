@@ -22,7 +22,6 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import PrintIcon from '@mui/icons-material/Print';
 import InventoryIcon from '@mui/icons-material/Inventory';
 import AssignmentIndIcon from '@mui/icons-material/AssignmentInd';
-import ScannerIcon from '@mui/icons-material/Scanner';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import DraftsIcon from '@mui/icons-material/Drafts';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -57,9 +56,7 @@ export const ROLE_NAVIGATION = {
     { label: 'Report Collection', path: '/reception/collection', icon: InventoryIcon },
   ],
   Technician: [
-    { label: 'Dashboard', path: '/technician/dashboard', icon: DashboardIcon },
     { label: 'New Patient List', path: '/technician/new-patients', icon: PeopleIcon },
-    { label: 'Scan Processing', path: '/technician/scan-processing', icon: ScannerIcon },
     { label: 'DICOM Studies', path: '/technician/dicom-studies', icon: RouterIcon },
     { label: 'Completed Reports', path: '/technician/completed-reports', icon: TaskAltIcon },
   ],

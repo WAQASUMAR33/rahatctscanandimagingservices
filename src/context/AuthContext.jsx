@@ -12,7 +12,7 @@ export function getRoleHomePath(role) {
     case 'Receptionist':
       return '/reception/dashboard';
     case 'Technician':
-      return '/technician/dashboard';
+      return '/technician/new-patients';
     case 'Radiologist':
       return '/radiologist/dashboard';
     case 'Doctor':
