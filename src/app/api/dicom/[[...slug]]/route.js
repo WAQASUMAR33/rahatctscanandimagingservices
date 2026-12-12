@@ -173,6 +173,7 @@ export async function GET(request, context) {
       await ensureStorageRetentionSchema();
       const matchStatus = searchParams.get('matchStatus');
       const verificationStatus = searchParams.get('verificationStatus');
+      const excludeFinalized = searchParams.get('excludeFinalized');
       const search = searchParams.get('search');
       const where = [];
       const params = [];
@@ -185,6 +186,9 @@ export async function GET(request, context) {
         where.push('ds.verification_status = ?');
         params.push(verificationStatus);
       }
+      if (excludeFinalized === 'true') {
+        where.push("(rr.id IS NULL OR rr.status <> 'Finalized') AND (po.id IS NULL OR po.scan_status NOT IN ('Reported', 'Collected'))");
+      }
       if (search && search.trim()) {
         const s = `%${search.trim()}%`;
         where.push('(ds.study_uid LIKE ? OR ds.accession_number LIKE ? OR ds.patient_id_dicom LIKE ? OR ds.patient_name_dicom LIKE ? OR p.full_name LIKE ? OR po.order_id LIKE ?)');
@@ -196,12 +200,14 @@ export async function GET(request, context) {
         `SELECT ds.*,
                 p.patient_id, p.full_name AS patient_name, p.age, p.gender,
                 po.order_id, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
+                rr.id AS report_db_id, rr.report_id, rr.status AS report_status,
                 v.full_name AS verified_by_name,
                 za.id AS archive_db_id, za.archive_id, za.file_size AS archive_size, za.created_at AS archive_created_at,
                 du.id AS drive_upload_db_id, du.upload_id, du.upload_status AS drive_upload_status, du.upload_mode, du.drive_web_link
          FROM dicom_studies ds
          LEFT JOIN patients p ON p.id = ds.patient_db_id
          LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         LEFT JOIN radiology_reports rr ON rr.order_db_id = ds.order_db_id
          LEFT JOIN users v ON v.id = ds.verified_by
          LEFT JOIN zip_archives za ON za.study_db_id = ds.id
          LEFT JOIN drive_uploads du ON du.study_db_id = ds.id

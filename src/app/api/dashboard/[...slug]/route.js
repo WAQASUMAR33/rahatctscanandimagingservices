@@ -138,7 +138,12 @@ export async function GET(request, context) {
 
       if (role === 'Radiologist') {
         const [[myAssigned]] = await pool.query(
-          `SELECT COUNT(*) AS total FROM patient_orders WHERE assigned_radiologist_id = ? AND scan_status = 'Ready for Reporting'`,
+          `SELECT COUNT(*) AS total
+           FROM patient_orders po
+           LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
+           WHERE po.assigned_radiologist_id = ?
+             AND (rr.id IS NULL OR rr.status <> 'Finalized')
+             AND po.scan_status NOT IN ('Reported', 'Collected')`,
           [auth.user.id]
         );
         const [[myReports]] = await pool.query(

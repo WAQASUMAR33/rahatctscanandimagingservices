@@ -78,7 +78,7 @@ export async function GET(request, context) {
         }
       }
       if (reportStatus === 'Pending') {
-        where.push("(rr.id IS NULL OR rr.status = 'Draft')");
+        where.push("(rr.id IS NULL OR rr.status <> 'Finalized') AND po.scan_status NOT IN ('Reported', 'Collected')");
       } else if (reportStatus === 'Ready') {
         where.push("rr.status = 'Finalized' AND po.scan_status = 'Reported'");
       } else if (reportStatus === 'Collected') {

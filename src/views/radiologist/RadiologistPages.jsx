@@ -474,7 +474,7 @@ function ReportTemplatesDialog({
 /**
  * Compact Side-by-Side Split Report Editor Panel shown directly alongside RadiantDicomViewer.
  */
-function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOpenTemplates, onSaveAsTemplate, onNotify }) {
+function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOpenTemplates, onSaveAsTemplate, onReportSaved, onNotify }) {
   const { user } = useAuth();
   const [existingReport, setExistingReport] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -556,6 +556,7 @@ function SplitReportEditorPanel({ orderId, studyId, study, customTemplates, onOp
       });
       setExistingReport(res.data.report);
       setConfirmFinalize(false);
+      onReportSaved?.(res.data.report);
       onNotify?.(res.data.message, 'success');
     } catch (err) {
       onNotify?.(err.response?.data?.message || 'Failed to save report.', 'error');
@@ -885,7 +886,10 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
       api.get('/dicom/archives').then((res) => setArchives(res.data.archives || []));
     } else {
       const params = {};
-      if (mode === 'assigned') params.assignedToMe = 'true';
+      if (mode === 'assigned') {
+        params.assignedToMe = 'true';
+        params.reportStatus = 'Pending';
+      }
       if (mode === 'ready' || mode === 'queue') params.status = 'Images Verified,Ready for Reporting,Scan Completed';
       api.get('/patients/orders', { params }).then((res) => setOrders(res.data.orders || []));
     }
@@ -945,7 +949,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   }
 
   const titles = {
-    assigned: ['Assigned Patients', 'Patients assigned directly to you for reporting'],
+    assigned: ['Assigned Patients', 'In-progress patients assigned to you for reporting (excludes finalized reports)'],
     ready: ['Images Ready for Review', 'Studies whose CT images have been verified by Technologists'],
     queue: ['Radiology Reporting Queue', 'Review associated Hitachi CT imaging studies and author reports'],
   };
@@ -1037,8 +1041,9 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
 export function DicomViewerPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const initialStudyId = searchParams.get('studyId') || '';
   const [studies, setStudies] = useState([]);
-  const [selectedId, setSelectedId] = useState(searchParams.get('studyId') || '');
+  const [selectedId, setSelectedId] = useState(initialStudyId);
   const [studyDetail, setStudyDetail] = useState(null);
   const [loadingStudy, setLoadingStudy] = useState(false);
   const [studyLoadError, setStudyLoadError] = useState('');
@@ -1058,20 +1063,32 @@ export function DicomViewerPage() {
     }
   }, []);
 
+  const loadInProgressStudies = useCallback(async (autoSelectIfEmpty = false) => {
+    const res = await api.get('/dicom/studies', { params: { excludeFinalized: 'true' } });
+    const list = res.data.studies || [];
+    setStudies(list);
+    if (autoSelectIfEmpty) {
+      setSelectedId((prev) => {
+        if (prev) return prev;
+        return list.length > 0 ? String(list[0].id) : '';
+      });
+    }
+    return list;
+  }, []);
+
   useEffect(() => {
     loadCustomTemplates();
   }, [loadCustomTemplates]);
 
   useEffect(() => {
-    api.get('/dicom/studies').then((res) => {
-      const list = res.data.studies || [];
-      setStudies(list);
-      if (!selectedId && list.length > 0) setSelectedId(String(list[0].id));
-    });
-  }, [selectedId]);
+    loadInProgressStudies(true);
+  }, [loadInProgressStudies]);
 
   useEffect(() => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      setStudyDetail(null);
+      return;
+    }
     let active = true;
     setLoadingStudy(true);
     setStudyLoadError('');
@@ -1123,7 +1140,7 @@ export function DicomViewerPage() {
               <Box sx={{ minWidth: { xs: 220, sm: 300, md: showSplit ? 280 : 420 }, maxWidth: 520, flex: 1 }}>
                 <SearchableSelect
                   size="small"
-                  placeholder="Search study by patient, ID, order, or CT test..."
+                  placeholder="Search in-progress study by patient, ID, order, or CT test..."
                   value={selectedId}
                   onChange={(val) => setSelectedId(String(val))}
                   options={studies.map((s) => ({
@@ -1200,6 +1217,11 @@ export function DicomViewerPage() {
                   ...draftForm,
                 });
                 setTemplatesDialogOpen(true);
+              }}
+              onReportSaved={(savedRep) => {
+                if (savedRep?.status === 'Finalized') {
+                  loadInProgressStudies(false);
+                }
               }}
               onNotify={(message, severity = 'success') => setSnackbar({ open: true, message, severity })}
             />
