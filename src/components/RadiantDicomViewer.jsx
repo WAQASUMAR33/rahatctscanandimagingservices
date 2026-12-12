@@ -57,14 +57,15 @@ import {
 } from '@/lib/dicom/dcmParser';
 
 const CT_WINDOW_PRESETS = [
-  { id: 'default', key: 'F2', label: 'Default / Auto', ww: 400, wl: 40, brightness: 100, contrast: 110 },
-  { id: 'brain', key: 'F3', label: 'Brain Parenchyma', ww: 80, wl: 40, brightness: 108, contrast: 165 },
-  { id: 'subdural', key: 'F4', label: 'Subdural / Stroke', ww: 160, wl: 70, brightness: 96, contrast: 145 },
-  { id: 'bone', key: 'F5', label: 'Bone Window', ww: 2000, wl: 400, brightness: 82, contrast: 195 },
-  { id: 'lung', key: 'F6', label: 'Lung Window', ww: 1500, wl: -600, brightness: 132, contrast: 135 },
-  { id: 'mediastinum', key: 'F7', label: 'Mediastinum / Soft', ww: 350, wl: 50, brightness: 102, contrast: 130 },
-  { id: 'abdomen', key: 'F8', label: 'Abdomen / Liver', ww: 300, wl: 40, brightness: 106, contrast: 140 },
-  { id: 'angio', key: 'F9', label: 'CT Angio / Contrast', ww: 600, wl: 170, brightness: 92, contrast: 170 },
+  { id: 'default', key: 'F2', label: 'Default / Auto', shortLabel: 'Auto', ww: 400, wl: 40, brightness: 100, contrast: 110 },
+  { id: 'brain', key: 'F3', label: 'Brain Parenchyma', shortLabel: 'Brain', ww: 80, wl: 40, brightness: 108, contrast: 165 },
+  { id: 'subdural', key: 'F4', label: 'Subdural / Stroke', shortLabel: 'Subdural', ww: 160, wl: 70, brightness: 96, contrast: 145 },
+  { id: 'bone', key: 'F5', label: 'Bone Window', shortLabel: 'Bone', ww: 2000, wl: 400, brightness: 82, contrast: 195 },
+  { id: 'lung', key: 'F6', label: 'Lung Window', shortLabel: 'Lung', ww: 1500, wl: -600, brightness: 132, contrast: 135 },
+  { id: 'mediastinum', key: 'F7', label: 'Soft Tissue / Mediastinum', shortLabel: 'Soft Tissue', ww: 350, wl: 50, brightness: 102, contrast: 130 },
+  { id: 'abdomen', key: 'F8', label: 'Abdomen / Liver', shortLabel: 'Abdomen', ww: 400, wl: 40, brightness: 106, contrast: 140 },
+  { id: 'angio', key: 'F9', label: 'CT Angio / Contrast', shortLabel: 'Angio', ww: 600, wl: 170, brightness: 92, contrast: 170 },
+  { id: 'sinus', key: 'F10', label: 'Temporal Bone / Sinus', shortLabel: 'Sinus/Bone+', ww: 3000, wl: 500, brightness: 78, contrast: 210 },
 ];
 
 const LAYOUT_OPTIONS = [
@@ -182,7 +183,8 @@ export default function RadiantDicomViewer({
   const { branding } = useBranding();
   const containerRef = useRef(null);
   const preloadedUrlsRef = useRef(new Set());
-  const huCacheRef = useRef(new Map()); // fileId -> parsed DICOM object (LRU up to 36 slices)
+  const huCacheRef = useRef(new Map()); // fileId -> parsed DICOM object (LRU up to 64 slices)
+  const huInflightRef = useRef(new Map()); // fileId -> Promise<parsed> to deduplicate parallel fetches
 
   const study = studyDetail?.study || null;
   const allFiles = useMemo(() => studyDetail?.files || [], [studyDetail]);
@@ -221,7 +223,7 @@ export default function RadiantDicomViewer({
   }, [baseFiles]);
 
   const [selectedSeriesKey, setSelectedSeriesKey] = useState('ALL');
-  const [huMode, setHuMode] = useState(false);
+  const [huMode, setHuMode] = useState(true);
   const [fovCalibrated, setFovCalibrated] = useState(false);
   const [preparingZip, setPreparingZip] = useState(false);
   const [generatedArchive, setGeneratedArchive] = useState(null);
@@ -263,7 +265,14 @@ export default function RadiantDicomViewer({
     [dcmLookup]
   );
 
-  // Cached 16-bit DICOM (.dcm) fetcher & parser
+  // Synchronous cache getter so cached slices render in 0ms with zero flicker
+  const getCachedDcm = useCallback((dcmFile) => {
+    if (!dcmFile) return null;
+    const cacheKey = dcmFile.id || dcmFile.file_path;
+    return huCacheRef.current.get(cacheKey) || null;
+  }, []);
+
+  // Cached & deduplicated 16-bit DICOM (.dcm) fetcher & parser
   const loadParsedDcm = useCallback(async (dcmFile) => {
     if (!dcmFile) return null;
     const cacheKey = dcmFile.id || dcmFile.file_path;
@@ -274,23 +283,34 @@ export default function RadiantDicomViewer({
       huCacheRef.current.set(cacheKey, existing);
       return existing;
     }
+    if (huInflightRef.current.has(cacheKey)) {
+      return huInflightRef.current.get(cacheKey);
+    }
 
     const url = getFileUrl(dcmFile);
     if (!url) return null;
-    try {
-      const res = await fetch(url, { mode: 'cors' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
-      const parsed = parseDicomArrayBuffer(buf);
-      if (huCacheRef.current.size >= 36) {
-        const oldestKey = huCacheRef.current.keys().next().value;
-        huCacheRef.current.delete(oldestKey);
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(url, { mode: 'cors' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const parsed = parseDicomArrayBuffer(buf);
+        if (huCacheRef.current.size >= 64) {
+          const oldestKey = huCacheRef.current.keys().next().value;
+          huCacheRef.current.delete(oldestKey);
+        }
+        huCacheRef.current.set(cacheKey, parsed);
+        return parsed;
+      } catch (err) {
+        return { supported: false, reason: `DICOM fetch failed (${err.message || 'network'})` };
+      } finally {
+        huInflightRef.current.delete(cacheKey);
       }
-      huCacheRef.current.set(cacheKey, parsed);
-      return parsed;
-    } catch (err) {
-      return { supported: false, reason: `DICOM fetch failed (${err.message || 'network'})` };
-    }
+    })();
+
+    huInflightRef.current.set(cacheKey, promise);
+    return promise;
   }, []);
 
   const [tool, setTool] = useState('wl'); // stack | wl | zoom | pan | length | angle | ellipse | arrow | magnifier
@@ -338,22 +358,28 @@ export default function RadiantDicomViewer({
     setRadiantNotice('');
     setRadiantProtocolUrl('');
     huCacheRef.current.clear();
+    huInflightRef.current.clear();
   }, [study?.id]);
 
   // Reset viewports when active study or selected series changes
   useEffect(() => {
     const maxIdx = Math.max(0, files.length - 1);
+    // If viewing ALL series and Series 1 is a single-image Scout/Localizer, start on the first axial CT slice (index 1)
+    const firstSeriesIsScout =
+      selectedSeriesKey === 'ALL' && seriesList.length > 1 && seriesList[0]?.count === 1 && files.length > 1;
+    const startIdx = firstSeriesIsScout ? 1 : 0;
+
     setViewports([
-      createDefaultViewport(0),
-      createDefaultViewport(Math.min(1, maxIdx)),
-      createDefaultViewport(Math.min(2, maxIdx)),
-      createDefaultViewport(Math.min(3, maxIdx)),
+      createDefaultViewport(Math.min(startIdx, maxIdx)),
+      createDefaultViewport(Math.min(startIdx + 1, maxIdx)),
+      createDefaultViewport(Math.min(startIdx + 2, maxIdx)),
+      createDefaultViewport(Math.min(startIdx + 3, maxIdx)),
     ]);
     setActivePane(0);
     setAnnotationsBySlice({});
     setDraftAnnotation(null);
     setCinePlaying(false);
-    setThumbChunk(0);
+    setThumbChunk(Math.floor(startIdx / THUMBS_PER_CHUNK));
     preloadedUrlsRef.current.clear();
 
     // Auto-pick realistic CT FOV based on study description (overridden automatically when 16-Bit HU PixelSpacing is read)
@@ -367,7 +393,7 @@ export default function RadiantDicomViewer({
     } else {
       setFovMm(240);
     }
-  }, [study?.id, selectedSeriesKey, files.length, study?.study_description, study?.test_title_snapshot]);
+  }, [study?.id, selectedSeriesKey, files.length, seriesList, study?.study_description, study?.test_title_snapshot]);
 
   // Keep thumbnail strip page synced with active slice
   useEffect(() => {
@@ -375,25 +401,36 @@ export default function RadiantDicomViewer({
     setThumbChunk((prev) => (prev === neededChunk ? prev : neededChunk));
   }, [activeSliceIndex]);
 
-  // Smart background preloader for ±4 slices around active slice (smooth wheel/cine without loading 360 images at once)
+  // Smart background preloader for ±4 slices around active slice (preloads both PNG previews and 16-bit .dcm slices)
   useEffect(() => {
     if (files.length === 0 || study?.storage_status === 'Purged') return;
-    const indices = [];
-    for (let offset = -2; offset <= 5; offset += 1) {
+    const offsets = [1, -1, 2, -2, 3, -3, 4];
+    for (const offset of offsets) {
       const idx = activeSliceIndex + offset;
-      if (idx >= 0 && idx < files.length) indices.push(idx);
-    }
-    for (const idx of indices) {
+      if (idx < 0 || idx >= files.length) continue;
       const f = files[idx];
-      if (!f || !(f.mime_type || '').startsWith('image/')) continue;
-      const url = getFileUrl(f);
-      if (url && !preloadedUrlsRef.current.has(url)) {
-        preloadedUrlsRef.current.add(url);
-        const img = new window.Image();
-        img.src = url;
+      if (!f) continue;
+
+      if ((f.mime_type || '').startsWith('image/')) {
+        const url = getFileUrl(f);
+        if (url && !preloadedUrlsRef.current.has(url)) {
+          preloadedUrlsRef.current.add(url);
+          const img = new window.Image();
+          img.src = url;
+        }
+      }
+
+      if (huMode) {
+        const dcm = resolveDcmForFile(f);
+        if (dcm) {
+          const ck = dcm.id || dcm.file_path;
+          if (!huCacheRef.current.has(ck) && !huInflightRef.current.has(ck)) {
+            loadParsedDcm(dcm);
+          }
+        }
       }
     }
-  }, [activeSliceIndex, files, study?.storage_status]);
+  }, [activeSliceIndex, files, huMode, loadParsedDcm, resolveDcmForFile, study?.storage_status]);
 
   // Helper to update a specific viewport or all synced viewports
   const updateViewport = useCallback((paneIdx, updater) => {
@@ -439,6 +476,10 @@ export default function RadiantDicomViewer({
 
   const applyPreset = useCallback(
     (preset) => {
+      // Automatically engage True 16-Bit CT HU Mode whenever raw .dcm slices exist so Bone/Soft/Brain/Lung windows are clinically exact
+      if (dcmFiles.length > 0 && !huMode) {
+        setHuMode(true);
+      }
       updateViewport(activePane, {
         preset: preset.id,
         brightness: preset.brightness,
@@ -447,7 +488,7 @@ export default function RadiantDicomViewer({
         wl: preset.wl,
       });
     },
-    [activePane, updateViewport]
+    [activePane, dcmFiles.length, huMode, updateViewport]
   );
 
   const resetActiveViewport = useCallback(() => {
@@ -500,8 +541,8 @@ export default function RadiantDicomViewer({
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || e.target?.isContentEditable) return;
 
-      // Preset keys F2..F9
-      if (e.key.startsWith('F') && e.key.length === 2) {
+      // Preset keys F2..F10
+      if (e.key.startsWith('F') && (e.key.length === 2 || e.key === 'F10')) {
         const preset = CT_WINDOW_PRESETS.find((p) => p.key === e.key);
         if (preset) {
           e.preventDefault();
@@ -571,10 +612,10 @@ export default function RadiantDicomViewer({
   // Resolve matching raw .dcm download URL for active slice
   const activeDcmFile = useMemo(() => resolveDcmForFile(activeFile), [activeFile, resolveDcmForFile]);
 
-  // Auto-disable 16-bit HU mode if newly opened study has no .dcm files
+  // Auto-enable 16-bit HU mode by default whenever a study has raw .dcm files (and disable if none)
   useEffect(() => {
-    if (dcmFiles.length === 0 && huMode) setHuMode(false);
-  }, [dcmFiles.length, huMode]);
+    setHuMode(dcmFiles.length > 0);
+  }, [study?.id, dcmFiles.length]);
 
   const handleCalibratedFov = useCallback((mm) => {
     if (Number.isFinite(mm) && mm >= 40 && mm <= 900) {
@@ -967,7 +1008,7 @@ export default function RadiantDicomViewer({
           </span>
         </Tooltip>
 
-        {/* CT Window Presets (F2-F9) */}
+        {/* CT Window Presets (F2-F10) */}
         <Button
           size="small"
           variant="outlined"
@@ -985,13 +1026,13 @@ export default function RadiantDicomViewer({
             '&:hover': { borderColor: '#facc15', bgcolor: 'rgba(250, 204, 21, 0.14)' },
           }}
         >
-          WL: {activePresetObj ? activePresetObj.label.split(' ')[0] : 'Custom'}
+          WL: {activePresetObj ? activePresetObj.shortLabel : `Custom (${Math.round(activeVp.ww)}/${Math.round(activeVp.wl)})`}
         </Button>
         <Menu
           anchorEl={presetAnchor}
           open={Boolean(presetAnchor)}
           onClose={() => setPresetAnchor(null)}
-          PaperProps={{ sx: { borderRadius: 0, bgcolor: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', minWidth: 230 } }}
+          PaperProps={{ sx: { borderRadius: 0, bgcolor: '#0f172a', color: '#e2e8f0', border: '1px solid #334155', minWidth: 265 } }}
         >
           {CT_WINDOW_PRESETS.map((p) => (
             <MenuItem
@@ -1011,7 +1052,7 @@ export default function RadiantDicomViewer({
             >
               <span>{p.label}</span>
               <Typography component="span" sx={{ fontSize: '0.72rem', color: '#94a3b8', fontFamily: 'monospace' }}>
-                {p.key} · {p.ww}/{p.wl}
+                {p.key} · {p.id === 'default' ? 'Native' : `${p.ww}/${p.wl}`}
               </Typography>
             </MenuItem>
           ))}
@@ -1528,6 +1569,7 @@ export default function RadiantDicomViewer({
                 <DicomViewportPane
                   key={paneIdx}
                   paneIdx={paneIdx}
+                  layoutRows={layout.rows}
                   isActive={paneIdx === activePane}
                   vp={viewports[paneIdx]}
                   files={files}
@@ -1539,6 +1581,7 @@ export default function RadiantDicomViewer({
                   fovCalibrated={fovCalibrated}
                   huMode={huMode}
                   resolveDcmForFile={resolveDcmForFile}
+                  getCachedDcm={getCachedDcm}
                   loadParsedDcm={loadParsedDcm}
                   onCalibratedFov={handleCalibratedFov}
                   cinePlaying={cinePlaying && (syncSlices || paneIdx === activePane)}
@@ -1630,6 +1673,7 @@ export default function RadiantDicomViewer({
  */
 function DicomViewportPane({
   paneIdx,
+  layoutRows = 1,
   isActive,
   vp,
   files,
@@ -1641,6 +1685,7 @@ function DicomViewportPane({
   fovCalibrated,
   huMode,
   resolveDcmForFile,
+  getCachedDcm,
   loadParsedDcm,
   onCalibratedFov,
   cinePlaying,
@@ -1665,6 +1710,7 @@ function DicomViewportPane({
   const [huLoading, setHuLoading] = useState(false);
   const [huFallbackMsg, setHuFallbackMsg] = useState('');
   const [cursorHu, setCursorHu] = useState(null);
+  const [loupeCanvasUrl, setLoupeCanvasUrl] = useState('');
 
   const sliceIndex = Math.min(vp.sliceIndex, Math.max(0, files.length - 1));
   const currentFile = files[sliceIndex] || null;
@@ -1675,7 +1721,19 @@ function DicomViewportPane({
     [currentFile, resolveDcmForFile]
   );
 
-  const usingHuCanvas = Boolean(huMode && parsedDcm?.supported);
+  // Use synchronously cached parsed slice if available for zero-flicker scrolling
+  const syncCached = huMode && matchingDcm ? getCachedDcm(matchingDcm) : null;
+  const activeParsed = syncCached?.supported ? syncCached : parsedDcm?.supported ? parsedDcm : null;
+  const usingHuCanvas = Boolean(huMode && activeParsed?.supported);
+
+  // Effective Hounsfield Unit WW/WL: in "Default / Auto" preset, honor the DICOM slice's own native WW/WL
+  const effectiveWW =
+    vp.preset === 'default' && activeParsed?.defaultWW ? activeParsed.defaultWW : vp.ww;
+  const effectiveWL =
+    vp.preset === 'default' && activeParsed?.defaultWL !== null && activeParsed?.defaultWL !== undefined
+      ? activeParsed.defaultWL
+      : vp.wl;
+  const activePresetMeta = CT_WINDOW_PRESETS.find((p) => p.id === vp.preset) || null;
 
   // Load & parse 16-bit .dcm file whenever huMode is enabled and slice changes
   useEffect(() => {
@@ -1684,6 +1742,23 @@ function DicomViewportPane({
       setHuLoading(false);
       setHuFallbackMsg('');
       setCursorHu(null);
+      return undefined;
+    }
+
+    const cached = getCachedDcm(matchingDcm);
+    if (cached) {
+      setHuLoading(false);
+      if (cached.supported) {
+        setParsedDcm(cached);
+        setHuFallbackMsg('');
+        setImgSize({ w: cached.cols, h: cached.rows });
+        if (cached.pixelSpacing?.[1] && cached.cols) {
+          onCalibratedFov(cached.pixelSpacing[1] * cached.cols);
+        }
+      } else {
+        setParsedDcm(null);
+        setHuFallbackMsg(cached.reason || 'Compressed DICOM — showing preview');
+      }
       return undefined;
     }
 
@@ -1709,17 +1784,24 @@ function DicomViewportPane({
     return () => {
       cancelled = true;
     };
-  }, [huMode, matchingDcm, study?.storage_status, loadParsedDcm, onCalibratedFov]);
+  }, [huMode, matchingDcm, study?.storage_status, getCachedDcm, loadParsedDcm, onCalibratedFov]);
 
   // Re-render 16-bit HU pixels onto canvas whenever parsed slice or WW/WL/Invert changes
   useEffect(() => {
-    if (!usingHuCanvas || !canvasRef.current) return;
-    renderHuToCanvas(canvasRef.current, parsedDcm, {
-      ww: vp.ww,
-      wl: vp.wl,
+    if (!usingHuCanvas || !canvasRef.current || !activeParsed) return;
+    renderHuToCanvas(canvasRef.current, activeParsed, {
+      ww: effectiveWW,
+      wl: effectiveWL,
       invert: vp.invert,
     });
-  }, [usingHuCanvas, parsedDcm, vp.ww, vp.wl, vp.invert]);
+    if (tool === 'magnifier') {
+      try {
+        setLoupeCanvasUrl(canvasRef.current.toDataURL('image/png'));
+      } catch {
+        setLoupeCanvasUrl('');
+      }
+    }
+  }, [usingHuCanvas, activeParsed, effectiveWW, effectiveWL, vp.invert, tool]);
 
   // Convert client pointer position to normalized [0..1] coordinates inside the base image/canvas box
   const clientToNormalized = useCallback(
@@ -1781,8 +1863,8 @@ function DicomViewportPane({
         startY: e.clientY,
         startBrightness: vp.brightness,
         startContrast: vp.contrast,
-        startWW: vp.ww,
-        startWL: vp.wl,
+        startWW: effectiveWW,
+        startWL: effectiveWL,
       };
       return;
     }
@@ -1826,6 +1908,13 @@ function DicomViewportPane({
     }
 
     if (tool === 'magnifier') {
+      if (usingHuCanvas && canvasRef.current) {
+        try {
+          setLoupeCanvasUrl(canvasRef.current.toDataURL('image/png'));
+        } catch {
+          // ignore
+        }
+      }
       const paneRect = paneRef.current?.getBoundingClientRect();
       const pt = clientToNormalized(e.clientX, e.clientY);
       dragRef.current = { mode: 'magnifier' };
@@ -1849,8 +1938,8 @@ function DicomViewportPane({
       accumY: 0,
       startBrightness: vp.brightness,
       startContrast: vp.contrast,
-      startWW: vp.ww,
-      startWL: vp.wl,
+      startWW: effectiveWW,
+      startWL: effectiveWL,
       startZoom: vp.zoom,
       startPanX: vp.panX,
       startPanY: vp.panY,
@@ -1859,9 +1948,9 @@ function DicomViewportPane({
 
   const handleMouseMove = (e) => {
     // Live Hounsfield Unit sampling under mouse cursor in 16-bit HU mode
-    if (usingHuCanvas && parsedDcm) {
+    if (usingHuCanvas && activeParsed) {
       const pt = clientToNormalized(e.clientX, e.clientY);
-      setCursorHu(sampleHuAt(parsedDcm, pt.x, pt.y));
+      setCursorHu(sampleHuAt(activeParsed, pt.x, pt.y));
     }
 
     // Live preview for 3-click angle tool
@@ -2012,9 +2101,10 @@ function DicomViewportPane({
                 sx={{
                   display: 'block',
                   maxWidth: '100%',
-                  maxHeight: 'calc(100vh - 230px)',
+                  maxHeight: layoutRows > 1 ? 'calc((100vh - 260px) / 2)' : 'calc(100vh - 230px)',
+                  height: layoutRows > 1 ? 'min(calc((100vh - 265px) / 2), 340px)' : 'min(calc(100vh - 240px), 680px)',
                   width: 'auto',
-                  height: 'auto',
+                  aspectRatio: `${imgSize.w} / ${imgSize.h}`,
                   objectFit: 'contain',
                   pointerEvents: 'none',
                   imageRendering: 'auto',
@@ -2099,7 +2189,7 @@ function DicomViewportPane({
                     const rxMm = (Math.abs(p2.x - p1.x) * fovMm) / 2;
                     const ryMm = (Math.abs(p2.y - p1.y) * fovMm) / 2;
                     const areaMm2 = Math.PI * rxMm * ryMm;
-                    const huStats = usingHuCanvas && parsedDcm ? computeEllipseHuStats(parsedDcm, p1, p2) : null;
+                    const huStats = usingHuCanvas && activeParsed ? computeEllipseHuStats(activeParsed, p1, p2) : null;
                     return (
                       <g key={key}>
                         <ellipse
@@ -2211,8 +2301,8 @@ function DicomViewportPane({
         )
       ) : null}
 
-      {/* RadiAnt Magnifier Loupe (2.5x Lens) */}
-      {magnifier && isImage && (
+      {/* RadiAnt Magnifier Loupe (2.5x Lens — uses live 16-bit HU canvas when active) */}
+      {magnifier && (usingHuCanvas || isImage) && (
         <Box
           sx={{
             position: 'absolute',
@@ -2225,11 +2315,11 @@ function DicomViewportPane({
             bgcolor: '#000',
             pointerEvents: 'none',
             zIndex: 25,
-            backgroundImage: `url("${fileUrl}")`,
+            backgroundImage: `url("${usingHuCanvas && loupeCanvasUrl ? loupeCanvasUrl : fileUrl}")`,
             backgroundRepeat: 'no-repeat',
             backgroundSize: `${Math.round(520 * vp.zoom * 2.2)}px`,
             backgroundPosition: `${magnifier.nx * 100}% ${magnifier.ny * 100}%`,
-            filter: cssFilter,
+            filter: usingHuCanvas ? 'none' : cssFilter,
           }}
         >
           <Box sx={{ position: 'absolute', top: '50%', left: 0, right: 0, height: '1px', bgcolor: 'rgba(56,189,248,0.45)' }} />
@@ -2317,7 +2407,7 @@ function DicomViewportPane({
             {usingHuCanvas ? (
               <>
                 <Box sx={{ color: '#34d399', fontWeight: 700 }}>
-                  16-Bit HU · WW: {Math.round(vp.ww)} / WL: {Math.round(vp.wl)}
+                  16-Bit HU{activePresetMeta ? ` · ${activePresetMeta.label}` : ''} · WW: {Math.round(effectiveWW)} / WL: {Math.round(effectiveWL)}
                   {vp.invert ? ' [INV]' : ''}
                 </Box>
                 {cursorHu && (
@@ -2336,9 +2426,9 @@ function DicomViewportPane({
             )}
             <Box sx={{ color: '#cbd5e1' }}>
               Zoom: {Math.round(vp.zoom * 100)}%
-              {parsedDcm?.sliceThickness ? ` · ST: ${parsedDcm.sliceThickness}mm` : ''}
-              {parsedDcm?.sliceLocation !== null && parsedDcm?.sliceLocation !== undefined ? ` · Loc: ${parsedDcm.sliceLocation.toFixed(1)}` : ''}
-              {parsedDcm?.kvp ? ` · ${parsedDcm.kvp}kVp` : ''}
+              {activeParsed?.sliceThickness ? ` · ST: ${activeParsed.sliceThickness}mm` : ''}
+              {activeParsed?.sliceLocation !== null && activeParsed?.sliceLocation !== undefined ? ` · Loc: ${activeParsed.sliceLocation.toFixed(1)}` : ''}
+              {activeParsed?.kvp ? ` · ${activeParsed.kvp}kVp` : ''}
               {vp.rotation ? ` · Rot: ${vp.rotation}°` : ''}
               {vp.flipH ? ' · FlipH' : ''}
               {vp.flipV ? ' · FlipV' : ''}
