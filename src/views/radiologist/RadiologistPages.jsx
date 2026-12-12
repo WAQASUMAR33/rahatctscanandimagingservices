@@ -789,7 +789,7 @@ export function RadiologistDashboardPage() {
         subtitle="Review verified Hitachi CT DICOM studies, author clinical findings, and finalize diagnostic reports"
         actions={
           <>
-            <Button variant="contained" onClick={() => router.push('/radiologist/queue')}>Open Reporting Queue</Button>
+            <Button variant="contained" onClick={() => router.push('/radiologist/report-editor')}>Open Report Editor</Button>
             <Button variant="outlined" onClick={() => router.push('/radiologist/dicom-viewer')}>Launch DICOM Viewer</Button>
           </>
         }
@@ -797,7 +797,7 @@ export function RadiologistDashboardPage() {
       {data && (
         <Grid container spacing={2.5} sx={{ mb: 3 }}>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Assigned to Me" value={data.assignedToMe || 0} icon={<AssignmentIndIcon />} onClick={() => router.push('/radiologist/assigned')} /></Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" onClick={() => router.push('/radiologist/ready')} /></Grid>
+          <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Images Ready" value={data.imagesReady || 0} subtitle={`Verified studies: ${data.verifiedStudies || 0}`} icon={<PhotoLibraryIcon />} color="info.main" onClick={() => router.push('/radiologist/dicom-viewer')} /></Grid>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="My Draft Reports" value={data.draftReports || 0} icon={<DraftsIcon />} color="warning.main" onClick={() => router.push('/radiologist/draft-reports')} /></Grid>
           <Grid size={{ xs: 12, sm: 6, md: 3 }}><StatCard title="Finalized Reports" value={data.finalizedReports || 0} subtitle={`Center total: ${data.totalFinalized || 0}`} icon={<FactCheckIcon />} color="success.main" onClick={() => router.push('/radiologist/finalized-reports')} /></Grid>
         </Grid>

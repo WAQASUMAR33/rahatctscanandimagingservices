@@ -25,14 +25,8 @@ export default function RadiologistSectionPage() {
         return <RadiologistDashboardPage />;
       case 'assigned':
         return <RadiologistQueuePage mode="assigned" />;
-      case 'images-ready':
-        return <RadiologistQueuePage mode="ready" />;
       case 'dicom-viewer':
         return <DicomViewerPage />;
-      case 'downloads':
-        return <RadiologistQueuePage mode="downloads" />;
-      case 'queue':
-        return <RadiologistQueuePage mode="queue" />;
       case 'report-editor':
         return <ReportEditorPage />;
       case 'draft-reports':

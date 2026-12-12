@@ -82,10 +82,7 @@ export const ROLE_NAVIGATION = {
   Radiologist: [
     { label: 'Dashboard', path: '/radiologist/dashboard', icon: DashboardIcon },
     { label: 'Assigned Patients', path: '/radiologist/assigned', icon: AssignmentIndIcon },
-    { label: 'Images Ready', path: '/radiologist/images-ready', icon: PhotoLibraryIcon },
     { label: 'DICOM Viewer', path: '/radiologist/dicom-viewer', icon: VisibilityIcon },
-    { label: 'Image Downloads', path: '/radiologist/downloads', icon: DownloadIcon },
-    { label: 'Reporting Queue', path: '/radiologist/queue', icon: QueueIcon },
     { label: 'Report Editor', path: '/radiologist/report-editor', icon: EditNoteIcon },
     { label: 'Draft Reports', path: '/radiologist/draft-reports', icon: DraftsIcon },
     { label: 'Finalized Reports', path: '/radiologist/finalized-reports', icon: CheckCircleOutlineIcon },
