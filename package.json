@@ -10,6 +10,9 @@
     "db:init": "node src/lib/database/initDb.js"
   },
   "dependencies": {
+    "@cornerstonejs/core": "^2.19.16",
+    "@cornerstonejs/dicom-image-loader": "^2.19.16",
+    "@cornerstonejs/tools": "^2.19.16",
     "@emotion/cache": "^11.14.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
@@ -19,6 +22,7 @@
     "archiver": "^7.0.1",
     "axios": "^1.8.1",
     "bcryptjs": "^2.4.3",
+    "dicom-parser": "^1.8.21",
     "dotenv": "^16.4.7",
     "jsonwebtoken": "^9.0.2",
     "jspdf": "^4.2.1",

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Alert,
@@ -63,6 +64,27 @@ import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/co
 import RichTextEditor from '@/components/RichTextEditor';
 import RadiantDicomViewer from '@/components/RadiantDicomViewer';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+
+const Cornerstone3DViewer = dynamic(() => import('@/components/Cornerstone3DViewer'), {
+  ssr: false,
+  loading: () => (
+    <Box
+      sx={{
+        height: 'calc(100vh - 108px)',
+        minHeight: 580,
+        bgcolor: '#05080f',
+        border: '1px solid #1e293b',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Typography sx={{ color: '#34d399', fontFamily: 'monospace', fontSize: '0.86rem' }}>
+        Initializing Cornerstone3D GPU Workstation...
+      </Typography>
+    </Box>
+  ),
+});
 import {
   downloadRadiologyReportPdf,
   openRadiologyReportPdfTab,
@@ -1021,6 +1043,7 @@ export function DicomViewerPage() {
   const [loadingStudy, setLoadingStudy] = useState(false);
   const [studyLoadError, setStudyLoadError] = useState('');
   const [splitReporting, setSplitReporting] = useState(searchParams.get('split') === '1');
+  const [viewerEngine, setViewerEngine] = useState('cornerstone3d'); // cornerstone3d | classic
   const [customTemplates, setCustomTemplates] = useState([]);
   const [templatesDialogOpen, setTemplatesDialogOpen] = useState(false);
   const [templateSeedDraft, setTemplateSeedDraft] = useState(null);
@@ -1073,6 +1096,13 @@ export function DicomViewerPage() {
 
   const linkedOrderId = studyDetail?.study?.order_db_id || null;
   const showSplit = Boolean(splitReporting && linkedOrderId);
+  const studyHasDcm = Boolean(
+    (studyDetail?.files || []).some(
+      (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
+    )
+  );
+  const useCornerstone3D = viewerEngine === 'cornerstone3d' && (loadingStudy || !studyDetail || studyHasDcm);
+  const ActiveViewerComponent = useCornerstone3D ? Cornerstone3DViewer : RadiantDicomViewer;
 
   return (
     <Box>
@@ -1083,10 +1113,12 @@ export function DicomViewerPage() {
       )}
       <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, lg: showSplit ? 7 : 12 }}>
-          <RadiantDicomViewer
+          <ActiveViewerComponent
             studyDetail={studyDetail}
             loading={loadingStudy}
             compactMode={showSplit}
+            onSwitchClassic={useCornerstone3D ? () => setViewerEngine('classic') : undefined}
+            onSwitchCornerstone={!useCornerstone3D && studyHasDcm ? () => setViewerEngine('cornerstone3d') : undefined}
             headerLeft={
               <Box sx={{ minWidth: { xs: 220, sm: 300, md: showSplit ? 280 : 420 }, maxWidth: 520, flex: 1 }}>
                 <SearchableSelect
@@ -1422,7 +1454,7 @@ export function ReportEditorPage() {
         {splitActive && (
           <Grid size={{ xs: 12, lg: 6 }}>
             <Box sx={{ position: { lg: 'sticky' }, top: { lg: 12 } }}>
-              <RadiantDicomViewer
+              <Cornerstone3DViewer
                 studyDetail={splitStudyDetail}
                 loading={loadingSplitStudy}
                 compactMode

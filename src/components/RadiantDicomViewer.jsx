@@ -179,6 +179,7 @@ export default function RadiantDicomViewer({
   loading = false,
   compactMode = false,
   containerHeight = null,
+  onSwitchCornerstone = null,
 }) {
   const { branding } = useBranding();
   const containerRef = useRef(null);
@@ -740,6 +741,23 @@ export default function RadiantDicomViewer({
           {headerLeft}
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
+          {onSwitchCornerstone && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={onSwitchCornerstone}
+              sx={{
+                borderRadius: 0,
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                color: '#04121d',
+                bgcolor: '#34d399',
+                '&:hover': { bgcolor: '#10b981' },
+              }}
+            >
+              Cornerstone 3D / MPR
+            </Button>
+          )}
           {activeDcmFile && study?.storage_status !== 'Purged' && (
             <Button
               size="small"
