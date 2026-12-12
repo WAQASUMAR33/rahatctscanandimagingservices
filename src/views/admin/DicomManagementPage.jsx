@@ -79,7 +79,7 @@ export default function DicomManagementPage() {
   const [studyDateFrom, setStudyDateFrom] = useState('');
   const [studyDateTo, setStudyDateTo] = useState('');
   const [storageStatus, setStorageStatus] = useState(null);
-  const [policyForm, setPolicyForm] = useState({ retention_days: 15, max_storage_gb: 40, auto_cleanup_enabled: true });
+  const [policyForm, setPolicyForm] = useState({ retention_days: 365, max_storage_gb: 40, auto_cleanup_enabled: true });
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [runningCleanup, setRunningCleanup] = useState(false);
   const [cleanupResult, setCleanupResult] = useState(null);
@@ -103,7 +103,7 @@ export default function DicomManagementPage() {
       setStorageStatus(storRes.data || null);
       if (storRes.data?.policy) {
         setPolicyForm({
-          retention_days: storRes.data.policy.retention_days ?? 15,
+          retention_days: storRes.data.policy.retention_days ?? 365,
           max_storage_gb: storRes.data.policy.max_storage_gb ?? 40,
           auto_cleanup_enabled: storRes.data.policy.auto_cleanup_enabled !== false,
         });
@@ -311,7 +311,7 @@ export default function DicomManagementPage() {
           <Tab label={`Unmatched Studies (${unmatchedStudies.length})`} />
           <Tab label={`Processing Logs (${logs.length})`} />
           <Tab label={`Integration Errors (${errorLogs.length})`} />
-          <Tab label="Storage & 15-Day Retention" />
+          <Tab label="Storage & 1-Year Retention" />
         </Tabs>
 
         <CardContent>
@@ -797,7 +797,7 @@ export default function DicomManagementPage() {
                             value={policyForm.retention_days}
                             onChange={(e) => setPolicyForm((p) => ({ ...p, retention_days: Number(e.target.value) }))}
                             inputProps={{ min: 1, max: 365 }}
-                            helperText="Default: 15 days (Day 16 removes Day 1)"
+                            helperText="Default: 365 days (1-year rolling backup)"
                           />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
