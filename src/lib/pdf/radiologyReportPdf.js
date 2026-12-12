@@ -78,7 +78,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const marginX = 12;
   const rightX = pageW - marginX; // 198 mm
   const contentW = rightX - marginX; // 186 mm
-  const maxContentY = 248; // reserve bottom space for electronic signature, clinical notes list & page counter
+  const maxContentY = 256; // reserve compact bottom space for electronic signature, clinical notes paragraph & page counter
 
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const tagline = (branding.tagline || '').trim();
@@ -220,8 +220,8 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     ['Name:', String(report.patient_name || '—').toUpperCase(), 'Age:', report.age ? `${report.age} Years` : '—'],
     ['Father/Husband Name:', guardianFormatted, 'Order #:', report.order_id || '—'],
     ['CNIC / ID:', report.cnic_or_id || '—', 'Accession #:', report.accession_number || '—'],
-    ['Contact Number:', report.phone || '—', 'Referred By:', report.referred_by || 'Self / Walk-in'],
-    ['Address:', report.address || '—', 'Report ID:', report.report_id || '—'],
+    ['Contact Number:', report.phone || '—', 'Report ID:', report.report_id || '—'],
+    ['Address:', report.address || '—', 'Printing Date:', printTimestamp],
   ];
 
   doc.setFontSize(9.2);
@@ -241,13 +241,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     y += Math.max(5.2, Math.max(w1.length, w2.length) * 4.4 + 0.8);
   }
 
-  // Printing Date row across full width
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(30, 41, 59);
-  doc.text('Printing Date:', col1LabelX, y);
-  doc.setTextColor(0, 0, 0);
-  doc.text(printTimestamp, col1ValX, y);
-  y += 6;
+  y += 1.2;
 
   // Thick solid divider line beneath Patient Information (matching uploaded report photo)
   doc.setDrawColor(0, 0, 0);
@@ -380,7 +374,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   y += 5.5;
 
   if (stripHtmlToText(report.technique)) {
-    const techPlain = stripHtmlToText(report.technique);
+    const techPlain = stripHtmlToText(report.technique).replace(/^technique\s*:\s*/i, '');
     const techLines = doc.splitTextToSize(`Technique: ${techPlain}`, contentW - 3);
     ensureSpace(techLines.length * 4.6 + 3);
     doc.setFont('helvetica', 'normal');
@@ -429,77 +423,63 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   }
 
   // =========================================================================
-  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, CLINICAL NOTES LIST & PAGE NUMBER ON EVERY PAGE
+  // 8. PINNED BOTTOM ELECTRONIC SIGNATURE, COMPACT CLINICAL NOTES PARAGRAPH & PAGE NUMBER
   // =========================================================================
   const totalPages = doc.getNumberOfPages();
   const radiologistName = report.radiologist_name || 'Consultant Radiologist';
   const qual = report.radiologist_department ? ` (${report.radiologist_department})` : '';
   const signLine = `Electronically Signed and Verified by Consultant, RADIOLOGIST ${radiologistName}${qual}`;
-  const clinicalNotesList = [
-    'Findings are based on the current examination and are subject to its inherent limitations.',
-    'Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated.',
-    'This report is intended for treatment purposes only and is not valid for medico-legal purposes.',
-  ];
+  const clinicalNotesParagraph =
+    'Clinical Notes: Findings are based on the current examination and are subject to its inherent limitations. Clinical correlation is advised. Repeat or additional imaging may be performed if clinically indicated. This report is intended for treatment purposes only and is not valid for medico-legal purposes.';
 
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
-    const sigTopY = pageH - 42;
+    const sigTopY = pageH - 36;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.45);
     doc.line(marginX, sigTopY, rightX, sigTopY);
 
-    const qrBlockW = qrDataUrl ? 26 : 0;
+    const qrBlockW = qrDataUrl ? 23 : 0;
     const footerTextW = qrDataUrl ? contentW - qrBlockW - 5 : contentW;
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.4);
+    doc.setFontSize(8.3);
     doc.setTextColor(0, 0, 0);
-    doc.text(signLine, marginX, sigTopY + 5);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
-    doc.setTextColor(15, 23, 42);
-    doc.text('Clinical Notes:', marginX, sigTopY + 10.2);
+    doc.text(signLine, marginX, sigTopY + 4.8);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.6);
+    doc.setFontSize(7.4);
     doc.setTextColor(30, 41, 59);
-    doc.setFillColor(30, 41, 59);
-    let ny = sigTopY + 14.4;
-    for (const point of clinicalNotesList) {
-      doc.circle(marginX + 2.2, ny - 0.9, 0.55, 'F');
-      const wrapped = doc.splitTextToSize(point, footerTextW - 5.5);
-      doc.text(wrapped, marginX + 4.8, ny);
-      ny += wrapped.length * 3.8 + 0.8;
-    }
+    const wrappedNotes = doc.splitTextToSize(clinicalNotesParagraph, footerTextW);
+    doc.text(wrappedNotes, marginX, sigTopY + 9.6, { lineHeightFactor: 1.32 });
 
     // Bottom-right Verification QR Code on every page
     if (qrDataUrl) {
       const qrBoxX = rightX - qrBlockW;
-      const qrBoxY = sigTopY + 2;
-      const qrBoxH = 26.5;
+      const qrBoxY = sigTopY + 1.4;
+      const qrBoxH = 22.4;
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(11, 85, 116);
       doc.setLineWidth(0.3);
       doc.rect(qrBoxX, qrBoxY, qrBlockW, qrBoxH, 'FD');
 
-      doc.addImage(qrDataUrl, 'PNG', qrBoxX + 2.5, qrBoxY + 1.4, 21, 21);
+      doc.addImage(qrDataUrl, 'PNG', qrBoxX + 2.2, qrBoxY + 1.1, 18.6, 18.6);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.6);
+      doc.setFontSize(5.2);
       doc.setTextColor(11, 85, 116);
-      doc.text('SCAN TO VERIFY', qrBoxX + qrBlockW / 2, qrBoxY + qrBoxH - 1.3, { align: 'center' });
+      doc.text('SCAN TO VERIFY', qrBoxX + qrBlockW / 2, qrBoxY + qrBoxH - 1, { align: 'center' });
     }
 
     // Bottom horizontal line + centered page number ("1 of 1")
-    const bottomRuleY = pageH - 12;
+    const bottomRuleY = pageH - 10.5;
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.45);
     doc.line(marginX, bottomRuleY, rightX, bottomRuleY);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8.4);
     doc.setTextColor(0, 0, 0);
-    doc.text(`${p} of ${totalPages}`, pageW / 2, pageH - 6.8, { align: 'center' });
+    doc.text(`${p} of ${totalPages}`, pageW / 2, pageH - 5.8, { align: 'center' });
   }
 
   return doc;
