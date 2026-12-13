@@ -35,7 +35,6 @@ import StatCard from '@/components/StatCard';
 import StatusChip from '@/components/StatusChip';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import DeletePatientDialog from '@/components/DeletePatientDialog';
-import AdminEditPatientDialog from '@/components/AdminEditPatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useBranding } from '@/context/BrandingContext';
 import { formatCurrency, formatDateTime } from '@/utils/format';
@@ -51,7 +50,6 @@ export default function AdminDashboardPage() {
   const [patientDateTo, setPatientDateTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingPatient, setDeletingPatient] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
@@ -390,10 +388,7 @@ export default function AdminDashboardPage() {
                               variant="outlined"
                               startIcon={<EditIcon />}
                               onClick={() =>
-                                setEditTarget({
-                                  patientDbId: o.patient_db_id,
-                                  initialOrderId: o.id,
-                                })
+                                router.push(`/admin/edit-patient?patientId=${o.patient_db_id}&orderId=${o.id}`)
                               }
                             >
                               Edit
@@ -481,17 +476,6 @@ export default function AdminDashboardPage() {
           </Card>
         </>
       )}
-      <AdminEditPatientDialog
-        open={Boolean(editTarget)}
-        patientDbId={editTarget?.patientDbId}
-        initialOrderId={editTarget?.initialOrderId}
-        onClose={() => setEditTarget(null)}
-        onSaved={(msg) => {
-          setSnackbar({ open: true, message: msg, severity: 'success' });
-          loadDashboard();
-        }}
-      />
-
       <DeletePatientDialog
         patient={deleteTarget}
         deleting={deletingPatient}

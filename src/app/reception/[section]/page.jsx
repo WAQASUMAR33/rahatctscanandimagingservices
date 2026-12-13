@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
 import ProtectedRoute from '@/components/ProtectedRoute';
@@ -47,7 +47,9 @@ export default function ReceptionSectionPage() {
 
   return (
     <ProtectedRoute allowedRoles={['Receptionist']}>
-      <Layout>{renderSection()}</Layout>
+      <Layout>
+        <Suspense fallback={<SectionSkeleton />}>{renderSection()}</Suspense>
+      </Layout>
     </ProtectedRoute>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
 import ProtectedRoute from '@/components/ProtectedRoute';
@@ -21,6 +21,7 @@ const AdminActivityLogsPage = dynamic(() => import('@/views/admin/AdminOperation
 const AdminSettingsPage = dynamic(() => import('@/views/admin/AdminOperationsPages').then((m) => m.AdminSettingsPage), { loading });
 const AdminStaffOversightPage = dynamic(() => import('@/views/admin/AdminOperationsPages').then((m) => m.AdminStaffOversightPage), { loading });
 const PatientListPage = dynamic(() => import('@/views/reception/ReceptionPages').then((m) => m.PatientListPage), { loading });
+const RegisterPatientPage = dynamic(() => import('@/views/reception/ReceptionPages').then((m) => m.RegisterPatientPage), { loading });
 const ReceptionReportsPage = dynamic(() => import('@/views/reception/ReceptionPages').then((m) => m.ReceptionReportsPage), { loading });
 
 export default function AdminSectionPage() {
@@ -33,6 +34,8 @@ export default function AdminSectionPage() {
         return <AdminDashboardPage />;
       case 'patients':
         return <PatientListPage />;
+      case 'edit-patient':
+        return <RegisterPatientPage editMode />;
       case 'tests':
         return <TestManagementPage />;
       case 'users':
@@ -84,7 +87,9 @@ export default function AdminSectionPage() {
 
   return (
     <ProtectedRoute allowedRoles={['Admin']}>
-      <Layout>{renderSection()}</Layout>
+      <Layout>
+        <Suspense fallback={<SectionSkeleton />}>{renderSection()}</Suspense>
+      </Layout>
     </ProtectedRoute>
   );
 }

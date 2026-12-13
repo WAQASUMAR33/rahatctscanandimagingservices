@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Alert,
   Box,
   Button,
   Card,
   CardContent,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -41,6 +42,8 @@ import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import EditIcon from '@mui/icons-material/Edit';
+import SaveIcon from '@mui/icons-material/Save';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
@@ -59,7 +62,6 @@ import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
 import DeletePatientDialog from '@/components/DeletePatientDialog';
-import AdminEditPatientDialog from '@/components/AdminEditPatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -208,24 +210,148 @@ const INITIAL_REGISTRATION_FORM = {
   amount_paid: '',
   payment_method: 'Cash',
   priority: 'Routine',
+  scan_status: 'Pending',
   assigned_technician_id: '',
   assigned_radiologist_id: '',
+  discount_authorized_by: '',
+  technician_notes: '',
+  report_collected_by_name: '',
 };
 
-export function RegisterPatientPage() {
+const ADMIN_EDIT_SCAN_STATUSES = [
+  'Pending',
+  'DICOM Done',
+  'Roll Back',
+  'Deleted',
+  'Registered',
+  'Verified',
+  'In Progress',
+  'Scan Completed',
+  'Images Verified',
+  'Ready for Reporting',
+  'Reported',
+  'Collected',
+];
+
+function populateFormFromPatientAndOrder(patient, order, doctorsList = []) {
+  const matchedDoc =
+    (patient?.referred_doctor_id &&
+      doctorsList.find((d) => Number(d.id) === Number(patient.referred_doctor_id))) ||
+    (patient?.referred_by &&
+      doctorsList.find((d) => String(d.full_name || '').trim().toLowerCase() === String(patient.referred_by).trim().toLowerCase()));
+
+  const resolvedRefDocId = matchedDoc
+    ? matchedDoc.id
+    : patient?.referred_by && String(patient.referred_by).trim()
+      ? 'OTHER'
+      : '';
+
+  const testIds =
+    order && Array.isArray(order.ordered_tests) && order.ordered_tests.length > 0
+      ? order.ordered_tests.map((t) => Number(t.test_db_id)).filter(Boolean)
+      : order?.test_db_id
+        ? [Number(order.test_db_id)]
+        : [];
+
+  return {
+    full_name: patient?.full_name || '',
+    age: patient?.age ?? '',
+    gender: patient?.gender || 'Male',
+    guardian_relation: patient?.guardian_relation || (patient?.gender === 'Female' ? 'D/O' : 'S/O'),
+    guardian_name: patient?.guardian_name || '',
+    cnic_or_id: patient?.cnic_or_id || '',
+    phone: patient?.phone || '',
+    address: patient?.address || '',
+    referred_by: patient?.referred_by || '',
+    referred_doctor_id: resolvedRefDocId,
+    clinical_history: patient?.clinical_history || '',
+    test_db_ids: testIds,
+    discount_amount: order ? String(Number(order.discount_amount || 0)) : '0',
+    discount_reason: order?.discount_reason || '',
+    discount_authorized_by: order?.discount_authorized_by || '',
+    amount_paid: order ? String(Number(order.amount_paid ?? 0)) : '',
+    payment_method: order?.payment_method || 'Cash',
+    priority: order?.priority || 'Routine',
+    scan_status: order?.scan_status || 'Pending',
+    assigned_technician_id: order?.assigned_technician_id || '',
+    assigned_radiologist_id: order?.assigned_radiologist_id || '',
+    technician_notes: order?.technician_notes || '',
+    report_collected_by_name: order?.report_collected_by_name || '',
+  };
+}
+
+export function RegisterPatientPage({ editMode = false }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const editPatientId = editMode ? searchParams.get('patientId') : null;
+  const editOrderIdParam = editMode ? searchParams.get('orderId') : null;
   const { user } = useAuth();
   const [activeTests, setActiveTests] = useState([]);
   const [referredDoctors, setReferredDoctors] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [radiologists, setRadiologists] = useState([]);
+  const [authorizers, setAuthorizers] = useState([]);
   const [centerInfo, setCenterInfo] = useState({});
   const [branding, setBranding] = useState({});
   const [form, setForm] = useState(INITIAL_REGISTRATION_FORM);
+  const [editPatientMeta, setEditPatientMeta] = useState(null);
+  const [editOrders, setEditOrders] = useState([]);
+  const [selectedEditOrderId, setSelectedEditOrderId] = useState('');
+  const [loadingRecord, setLoadingRecord] = useState(Boolean(editMode));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [createdOrder, setCreatedOrder] = useState(null);
 
   useEffect(() => {
+    let active = true;
+    if (editMode) {
+      if (!editPatientId) {
+        setError('No patient ID specified to edit.');
+        setLoadingRecord(false);
+        return undefined;
+      }
+      setLoadingRecord(true);
+      setError('');
+      Promise.all([
+        api.get(`/patients/${editPatientId}`),
+        api.get('/dashboard/center-info'),
+        api.get('/branding'),
+      ])
+        .then(([patRes, infoRes, brandRes]) => {
+          if (!active) return;
+          const p = patRes.data.patient;
+          const ords = patRes.data.orders || [];
+          const testsList = patRes.data.tests || [];
+          const docsList = patRes.data.doctors || [];
+          setEditPatientMeta(p);
+          setEditOrders(ords);
+          setActiveTests(testsList);
+          setReferredDoctors(docsList);
+          setTechnicians(patRes.data.technicians || []);
+          setRadiologists(patRes.data.radiologists || []);
+          setAuthorizers(patRes.data.authorizers || []);
+          setCenterInfo(infoRes.data.info || {});
+          setBranding(brandRes.data.branding || {});
+
+          const chosenOrder =
+            (editOrderIdParam && ords.find((o) => String(o.id) === String(editOrderIdParam))) ||
+            ords[0] ||
+            null;
+          setSelectedEditOrderId(chosenOrder ? String(chosenOrder.id) : '');
+          setForm(populateFormFromPatientAndOrder(p, chosenOrder, docsList));
+        })
+        .catch((err) => {
+          if (active) setError(err.response?.data?.message || 'Failed to load full patient record.');
+        })
+        .finally(() => {
+          if (active) setLoadingRecord(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     Promise.all([
       api.get('/tests/active'),
       api.get('/doctors/active'),
@@ -234,6 +360,7 @@ export function RegisterPatientPage() {
       api.get('/dashboard/center-info'),
       api.get('/branding'),
     ]).then(([tRes, docRes, techRes, radRes, infoRes, brandRes]) => {
+      if (!active) return;
       setActiveTests(tRes.data.tests || []);
       setReferredDoctors(docRes.data.doctors || []);
       setTechnicians(techRes.data.staff || []);
@@ -241,7 +368,10 @@ export function RegisterPatientPage() {
       setCenterInfo(infoRes.data.info || {});
       setBranding(brandRes.data.branding || {});
     });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [editMode, editPatientId, editOrderIdParam]);
 
   const selectedTests = form.test_db_ids
     .map((tid) => activeTests.find((t) => String(t.id) === String(tid)))
@@ -252,8 +382,23 @@ export function RegisterPatientPage() {
   const netFee = Math.max(0, Number((standardFee - safeDiscount).toFixed(2)));
   const paidPreview = form.amount_paid === '' ? netFee : Math.max(0, Number(form.amount_paid || 0));
   const balanceDue = Math.max(0, Number((netFee - paidPreview).toFixed(2)));
+  const activeEditOrder = editMode
+    ? editOrders.find((o) => String(o.id) === String(selectedEditOrderId)) || null
+    : null;
+
+  const handleSelectEditOrder = (orderId) => {
+    setSelectedEditOrderId(String(orderId));
+    const chosen = editOrders.find((o) => String(o.id) === String(orderId)) || null;
+    setForm(populateFormFromPatientAndOrder(editPatientMeta, chosen, referredDoctors));
+  };
 
   const handleReset = () => {
+    if (editMode && editPatientMeta) {
+      setForm(populateFormFromPatientAndOrder(editPatientMeta, activeEditOrder, referredDoctors));
+      setError('');
+      setSuccessMsg('');
+      return;
+    }
     setForm(INITIAL_REGISTRATION_FORM);
     setError('');
   };
@@ -261,47 +406,130 @@ export function RegisterPatientPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (selectedTests.length === 0) {
-      setError('Please select at least one active diagnostic test.');
+    setSuccessMsg('');
+    if ((!editMode || activeEditOrder) && selectedTests.length === 0) {
+      setError('Please select at least one diagnostic test.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await api.post('/patients/register', {
-        ...form,
-        age: Number(form.age),
-        test_db_ids: selectedTests.map((t) => Number(t.id)),
-        discount_amount: safeDiscount,
-        amount_paid: form.amount_paid === '' ? netFee : Number(form.amount_paid),
-        assigned_technician_id: form.assigned_technician_id || null,
-        assigned_radiologist_id: form.assigned_radiologist_id || null,
-        referred_doctor_id:
-          form.referred_doctor_id && form.referred_doctor_id !== 'OTHER' ? Number(form.referred_doctor_id) : null,
-      });
-      setCreatedOrder(res.data.order);
-      setForm(INITIAL_REGISTRATION_FORM);
+      if (editMode) {
+        const res = await api.patch(`/patients/${editPatientId}`, {
+          full_name: form.full_name,
+          age: Number(form.age),
+          gender: form.gender,
+          guardian_relation: form.guardian_relation,
+          guardian_name: form.guardian_name,
+          phone: form.phone,
+          cnic_or_id: form.cnic_or_id,
+          address: form.address,
+          referred_doctor_id:
+            form.referred_doctor_id && form.referred_doctor_id !== 'OTHER' ? Number(form.referred_doctor_id) : null,
+          referred_by: form.referred_by,
+          clinical_history: form.clinical_history,
+          order: activeEditOrder
+            ? {
+                id: activeEditOrder.id,
+                test_db_ids: selectedTests.map((t) => Number(t.id)),
+                discount_amount: safeDiscount,
+                discount_reason: form.discount_reason,
+                discount_authorized_by: form.discount_authorized_by ? Number(form.discount_authorized_by) : null,
+                amount_paid: form.amount_paid === '' ? netFee : Number(form.amount_paid),
+                payment_method: form.payment_method,
+                priority: form.priority,
+                scan_status: form.scan_status,
+                assigned_technician_id: form.assigned_technician_id ? Number(form.assigned_technician_id) : null,
+                assigned_radiologist_id: form.assigned_radiologist_id ? Number(form.assigned_radiologist_id) : null,
+                technician_notes: form.technician_notes,
+                report_collected_by_name: form.report_collected_by_name,
+              }
+            : undefined,
+        });
+        setSuccessMsg(res.data.message || 'Patient record updated successfully.');
+        if (res.data.order) {
+          setCreatedOrder(res.data.order);
+        }
+      } else {
+        const res = await api.post('/patients/register', {
+          ...form,
+          age: Number(form.age),
+          test_db_ids: selectedTests.map((t) => Number(t.id)),
+          discount_amount: safeDiscount,
+          amount_paid: form.amount_paid === '' ? netFee : Number(form.amount_paid),
+          assigned_technician_id: form.assigned_technician_id || null,
+          assigned_radiologist_id: form.assigned_radiologist_id || null,
+          referred_doctor_id:
+            form.referred_doctor_id && form.referred_doctor_id !== 'OTHER' ? Number(form.referred_doctor_id) : null,
+        });
+        setCreatedOrder(res.data.order);
+        setForm(INITIAL_REGISTRATION_FORM);
+      }
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed.');
+      setError(err.response?.data?.message || (editMode ? 'Failed to save changes.' : 'Registration failed.'));
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (loadingRecord) {
+    return (
+      <Box sx={{ py: 8, textAlign: 'center' }}>
+        <CircularProgress />
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+          Loading complete patient record into registration form...
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box>
       <PageHeader
-        title="Register Patient"
-        subtitle="Create a new patient registration, select an active diagnostic test, and generate an official receipt"
+        title={
+          editMode
+            ? `Edit Patient Record${editPatientMeta?.patient_id ? ` — ${editPatientMeta.patient_id}` : ''}`
+            : 'Register Patient'
+        }
+        subtitle={
+          editMode
+            ? 'Admin full edit — modify patient demographics, guardian, referral, CT tests, status, assignments, and billing'
+            : 'Create a new patient registration, select an active diagnostic test, and generate an official receipt'
+        }
         actions={
-          <Button variant="outlined" startIcon={<RestartAltIcon />} onClick={handleReset} disabled={submitting}>
-            Clear Form
-          </Button>
+          <Stack direction="row" spacing={1}>
+            {editMode && (
+              <Button
+                variant="outlined"
+                startIcon={<ArrowBackIcon />}
+                onClick={() => router.push('/admin/patients')}
+              >
+                Back to Patient List
+              </Button>
+            )}
+            <Button variant="outlined" startIcon={<RestartAltIcon />} onClick={handleReset} disabled={submitting}>
+              {editMode ? 'Reset Changes' : 'Clear Form'}
+            </Button>
+          </Stack>
         }
       />
 
       {error && (
         <Alert severity="error" sx={{ mb: 2.5 }} onClose={() => setError('')}>
           {error}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert
+          severity="success"
+          sx={{ mb: 2.5 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => router.push('/admin/patients')}>
+              Back to List
+            </Button>
+          }
+          onClose={() => setSuccessMsg('')}
+        >
+          {successMsg}
         </Alert>
       )}
 
@@ -620,6 +848,51 @@ export function RegisterPatientPage() {
                         ]}
                       />
                     </Grid>
+
+                    {editMode && activeEditOrder && (
+                      <>
+                        {editOrders.length > 1 && (
+                          <Grid size={{ xs: 12, sm: 6 }}>
+                            <SearchableSelect
+                              label="Select Patient Order to Edit"
+                              value={selectedEditOrderId}
+                              onChange={handleSelectEditOrder}
+                              options={editOrders.map((o) => ({
+                                value: String(o.id),
+                                label: `${o.order_id} · ${o.receipt_number || 'No Receipt'}`,
+                                sublabel: `${o.test_title_snapshot || '—'} · ${o.scan_status}`,
+                              }))}
+                            />
+                          </Grid>
+                        )}
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <SearchableSelect
+                            label="Patient / Scan Workflow Status"
+                            value={form.scan_status}
+                            onChange={(val) => setForm({ ...form, scan_status: val })}
+                            options={ADMIN_EDIT_SCAN_STATUSES.map((st) => ({ value: st, label: st }))}
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Technologist Notes"
+                            value={form.technician_notes}
+                            onChange={(e) => setForm({ ...form, technician_notes: e.target.value })}
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Collected By (Name)"
+                            value={form.report_collected_by_name}
+                            onChange={(e) => setForm({ ...form, report_collected_by_name: e.target.value })}
+                          />
+                        </Grid>
+                      </>
+                    )}
                   </Grid>
                 </CardContent>
               </Card>
@@ -679,7 +952,7 @@ export function RegisterPatientPage() {
                       />
                     </Grid>
 
-                    <Grid size={{ xs: 12 }}>
+                    <Grid size={{ xs: 12, sm: editMode ? 6 : 12 }}>
                       <TextField
                         fullWidth
                         size="small"
@@ -690,6 +963,20 @@ export function RegisterPatientPage() {
                         onChange={(e) => setForm({ ...form, discount_reason: e.target.value })}
                       />
                     </Grid>
+                    {editMode && (
+                      <Grid size={{ xs: 12, sm: 6 }}>
+                        <SearchableSelect
+                          clearable
+                          label="Discount Authorized By"
+                          value={form.discount_authorized_by}
+                          onChange={(val) => setForm({ ...form, discount_authorized_by: val })}
+                          options={[
+                            { value: '', label: 'None' },
+                            ...authorizers.map((a) => ({ value: a.id, label: a.full_name })),
+                          ]}
+                        />
+                      </Grid>
+                    )}
                   </Grid>
                 </CardContent>
               </Card>
@@ -701,10 +988,12 @@ export function RegisterPatientPage() {
             <Card sx={{ position: { lg: 'sticky' }, top: { lg: 84 } }}>
               <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
                 <Typography variant="h6" color="primary.dark" gutterBottom>
-                  Registration Summary
+                  {editMode ? 'Updated Record Summary' : 'Registration Summary'}
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                  Review patient &amp; fee breakdown before generating the receipt
+                  {editMode
+                    ? `Editing ${editPatientMeta?.patient_id || ''}${activeEditOrder ? ` · ${activeEditOrder.order_id}` : ''}`
+                    : 'Review patient & fee breakdown before generating the receipt'}
                 </Typography>
                 <Divider sx={{ mb: 2 }} />
 
@@ -791,11 +1080,17 @@ export function RegisterPatientPage() {
                   type="submit"
                   variant="contained"
                   size="large"
-                  startIcon={<PersonAddIcon />}
+                  startIcon={editMode ? <SaveIcon /> : <PersonAddIcon />}
                   disabled={submitting}
                   sx={{ py: 1.3 }}
                 >
-                  {submitting ? 'Registering Patient...' : 'Register & Generate Receipt'}
+                  {submitting
+                    ? editMode
+                      ? 'Saving Changes...'
+                      : 'Registering Patient...'
+                    : editMode
+                      ? 'Save Patient & Order Changes'
+                      : 'Register & Generate Receipt'}
                 </Button>
               </CardContent>
             </Card>
@@ -838,6 +1133,7 @@ export function RegisterPatientPage() {
 }
 
 export function PatientListPage() {
+  const router = useRouter();
   const { user } = useAuth();
   const isAdmin = user?.role === 'Admin';
   const [patients, setPatients] = useState([]);
@@ -848,7 +1144,6 @@ export function PatientListPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedPatient, setSelectedPatient] = useState(null);
-  const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deletingPatient, setDeletingPatient] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
@@ -871,10 +1166,8 @@ export function PatientListPage() {
 
   const openEditPatient = (p) => {
     if (!isAdmin) return;
-    setEditTarget({
-      patientDbId: p.id,
-      initialOrderId: p.latest_order_db_id || null,
-    });
+    const qs = p.latest_order_db_id ? `?patientId=${p.id}&orderId=${p.latest_order_db_id}` : `?patientId=${p.id}`;
+    router.push(`/admin/edit-patient${qs}`);
   };
 
   const load = useCallback(async () => {
@@ -1331,21 +1624,6 @@ export function PatientListPage() {
           </Button>
         </DialogActions>
       </Dialog>
-
-      {/* Admin-Only Full Patient Record Editor Dialog */}
-      {isAdmin && (
-        <AdminEditPatientDialog
-          open={Boolean(editTarget)}
-          patientDbId={editTarget?.patientDbId}
-          initialOrderId={editTarget?.initialOrderId}
-          onClose={() => setEditTarget(null)}
-          onSaved={(msg) => {
-            setSnackbar({ open: true, message: msg, severity: 'success' });
-            setSelectedPatient(null);
-            load();
-          }}
-        />
-      )}
 
       <DeletePatientDialog
         patient={deleteTarget}

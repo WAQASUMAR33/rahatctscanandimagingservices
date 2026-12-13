@@ -274,8 +274,8 @@ export async function GET(request, context) {
       }
       const [[orders], [tests], [doctors], [staff]] = await Promise.all([
         pool.query('SELECT * FROM patient_orders WHERE patient_db_id = ? ORDER BY id DESC', [patientDbId]),
-        pool.query('SELECT id, test_id, test_title, category, fee, status FROM tests ORDER BY test_title ASC'),
-        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_name FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
+        pool.query('SELECT id, test_id, title, description, fee, status FROM tests ORDER BY title ASC'),
+        pool.query("SELECT id, doctor_id, full_name, specialization, clinic_or_hospital FROM referred_doctors WHERE status = 'Active' ORDER BY full_name ASC"),
         pool.query("SELECT id, user_id, full_name, role, status FROM users WHERE status = 'Active' AND role IN ('Admin', 'Technician', 'Radiologist') ORDER BY full_name ASC"),
       ]);
       await attachOrderTests(orders, 'id');
@@ -671,7 +671,7 @@ export async function PATCH(request, context) {
           }
           const placeholders = cleanIds.map(() => '?').join(', ');
           const [foundTests] = await connection.query(
-            `SELECT id, test_id, test_title, fee FROM tests WHERE id IN (${placeholders})`,
+            `SELECT id, test_id, title, fee FROM tests WHERE id IN (${placeholders})`,
             cleanIds
           );
           if (foundTests.length !== cleanIds.length) {
@@ -682,7 +682,7 @@ export async function PATCH(request, context) {
           const orderedTests = cleanIds.map((tid) => byId.get(tid)).filter(Boolean);
           testDbId = orderedTests[0].id;
           testIdSnapshot = orderedTests.map((t) => t.test_id).join(', ');
-          testTitleSnapshot = orderedTests.map((t) => t.test_title).join(' + ');
+          testTitleSnapshot = orderedTests.map((t) => t.title).join(' + ');
           grossFee = Number(orderedTests.reduce((sum, t) => sum + Number(t.fee || 0), 0).toFixed(2));
 
           await connection.query('DELETE FROM patient_order_tests WHERE order_db_id = ?', [orderId]);
@@ -690,7 +690,7 @@ export async function PATCH(request, context) {
             await connection.query(
               `INSERT INTO patient_order_tests (order_db_id, test_db_id, test_id_snapshot, test_title_snapshot, test_fee_snapshot)
                VALUES (?, ?, ?, ?, ?)`,
-              [orderId, t.id, t.test_id, t.test_title, Number(t.fee || 0)]
+              [orderId, t.id, t.test_id, t.title, Number(t.fee || 0)]
             );
           }
         }
@@ -789,7 +789,19 @@ export async function PATCH(request, context) {
           ]
         );
 
-        const [[refreshedOrd]] = await connection.query('SELECT * FROM patient_orders WHERE id = ?', [orderId]);
+        const [[refreshedOrd]] = await connection.query(
+          `SELECT po.*, p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name,
+                  p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
+                  u.full_name AS registered_by_name, u.user_id AS registered_by_code, u.role AS registered_by_role
+           FROM patient_orders po
+           JOIN patients p ON p.id = po.patient_db_id
+           LEFT JOIN users u ON u.id = po.registered_by
+           WHERE po.id = ?`,
+          [orderId]
+        );
+        if (refreshedOrd) {
+          await attachOrderTests([refreshedOrd], 'id');
+        }
         updatedOrder = refreshedOrd;
       }
 
