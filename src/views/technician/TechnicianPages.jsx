@@ -47,6 +47,8 @@ import PrintIcon from '@mui/icons-material/Print';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import ReplayIcon from '@mui/icons-material/Replay';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useBranding } from '@/context/BrandingContext';
 import PageHeader from '@/components/PageHeader';
@@ -512,13 +514,16 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+  const [statusActionDialog, setStatusActionDialog] = useState(null);
+  const [statusActionNote, setStatusActionNote] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(false);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success', undoOrderId: null });
 
   const load = useCallback(async () => {
     const params = {};
-    if (mode === 'new') params.status = 'Registered';
+    if (mode === 'new') params.status = 'Pending,Registered';
     if (mode === 'assigned') params.assignedToMe = 'true';
-    if (mode === 'pending') params.status = 'Registered,Verified,In Progress';
+    if (mode === 'pending') params.status = 'Pending,Registered,Verified,In Progress';
     const [oRes, rRes] = await Promise.all([
       api.get('/patients/orders', { params }),
       api.get('/users/staff-directory', { params: { role: 'Radiologist' } }),
@@ -529,13 +534,28 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const triggerAction = async (orderId, action, extra = {}) => {
+  const triggerAction = async (orderId, action, extra = {}, { label = '', allowUndo = false } = {}) => {
+    setSubmittingAction(true);
     try {
       const res = await api.patch(`/patients/orders/${orderId}/scan-workflow`, { action, ...extra });
-      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      setSnackbar({
+        open: true,
+        message: label || res.data.message,
+        severity: 'success',
+        undoOrderId: allowUndo ? orderId : null,
+      });
+      setStatusActionDialog(null);
+      setStatusActionNote('');
       load();
     } catch (err) {
-      setSnackbar({ open: true, message: err.response?.data?.message || 'Action failed.', severity: 'error' });
+      setSnackbar({
+        open: true,
+        message: err.response?.data?.message || 'Action failed.',
+        severity: 'error',
+        undoOrderId: null,
+      });
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -646,7 +666,7 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
   };
 
   const titles = {
-    new: ['New Patient List', 'Newly registered patients ready for CT technologist verification'],
+    new: ['New Patient List (Pending)', 'Pending patients registered by Reception — update status to DICOM Done, Roll Back, or Delete'],
     assigned: ['Assigned Patients', 'Scans assigned directly to your technologist queue'],
     pending: ['Pending Scans', 'Patients waiting for Hitachi CT scan acquisition'],
     all: ['Scan Processing & Hitachi CT Workflow', 'Verify patient IDs, perform Hitachi CT scans, and import DICOM/CT images'],
@@ -673,13 +693,17 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
             onSearchChange={setSearch}
             searchPlaceholder="Search patient name, Patient ID, Order ID, Accession #, or test..."
             selectFilters={[
-              {
-                key: 'scan_status',
-                label: 'Scan Status',
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
-              },
+              ...(mode !== 'new'
+                ? [
+                    {
+                      key: 'scan_status',
+                      label: 'Scan Status',
+                      value: statusFilter,
+                      onChange: setStatusFilter,
+                      options: buildUniqueOptions(orders, 'scan_status', 'All Statuses'),
+                    },
+                  ]
+                : []),
               {
                 key: 'priority',
                 label: 'Priority',
@@ -736,15 +760,71 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
-                        {o.scan_status === 'Registered' && <Button size="small" variant="outlined" startIcon={<CheckCircleIcon />} onClick={() => triggerAction(o.id, 'verify_patient')}>Verify</Button>}
-                        {(o.scan_status === 'Registered' || o.scan_status === 'Verified') && <Button size="small" variant="contained" startIcon={<PlayArrowIcon />} onClick={() => triggerAction(o.id, 'start_scan')}>Start Scan</Button>}
-                        {o.scan_status === 'In Progress' && <Button size="small" variant="contained" color="secondary" onClick={() => triggerAction(o.id, 'complete_scan')}>Complete Scan</Button>}
-                        <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportOrder(o); setImportDesc(o.test_title_snapshot); setImportFiles([]); }}>Import Study</Button>
+                        {mode === 'new' ? (
+                          <>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              color="success"
+                              startIcon={<CheckCircleIcon />}
+                              disabled={submittingAction}
+                              onClick={() =>
+                                triggerAction(
+                                  o.id,
+                                  'dicom_done',
+                                  {},
+                                  { label: `${o.patient_name} (${o.order_id}) marked as DICOM Done.`, allowUndo: true }
+                                )
+                              }
+                            >
+                              DICOM Done
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="warning"
+                              startIcon={<ReplayIcon />}
+                              disabled={submittingAction}
+                              onClick={() => {
+                                setStatusActionNote(o.technician_notes || '');
+                                setStatusActionDialog({ order: o, action: 'roll_back', targetStatus: 'Roll Back' });
+                              }}
+                            >
+                              Roll Back
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="error"
+                              startIcon={<DeleteOutlineIcon />}
+                              disabled={submittingAction}
+                              onClick={() => {
+                                setStatusActionNote(o.technician_notes || '');
+                                setStatusActionDialog({ order: o, action: 'delete_order', targetStatus: 'Deleted' });
+                              }}
+                            >
+                              Delete
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            {(o.scan_status === 'Pending' || o.scan_status === 'Registered') && <Button size="small" variant="outlined" startIcon={<CheckCircleIcon />} onClick={() => triggerAction(o.id, 'verify_patient')}>Verify</Button>}
+                            {(o.scan_status === 'Pending' || o.scan_status === 'Registered' || o.scan_status === 'Verified') && <Button size="small" variant="contained" startIcon={<PlayArrowIcon />} onClick={() => triggerAction(o.id, 'start_scan')}>Start Scan</Button>}
+                            {o.scan_status === 'In Progress' && <Button size="small" variant="contained" color="secondary" onClick={() => triggerAction(o.id, 'complete_scan')}>Complete Scan</Button>}
+                            <Button size="small" variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportOrder(o); setImportDesc(o.test_title_snapshot); setImportFiles([]); }}>Import Study</Button>
+                          </>
+                        )}
                       </Stack>
                     </TableCell>
                   </TableRow>
                 ))}
-                {orders.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No patient orders in this queue.</TableCell></TableRow>}
+                {filteredOrders.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                      {mode === 'new' ? 'No pending patients in the queue.' : 'No patient orders in this queue.'}
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
@@ -793,8 +873,99 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
         </Box>
       </Dialog>
 
-      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
-        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      <Dialog
+        open={Boolean(statusActionDialog)}
+        onClose={() => !submittingAction && setStatusActionDialog(null)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 0 } }}
+      >
+        <DialogTitle>
+          {statusActionDialog?.action === 'delete_order' ? 'Confirm Delete Status' : 'Confirm Roll Back Status'}
+        </DialogTitle>
+        <DialogContent dividers>
+          {statusActionDialog && (
+            <Stack spacing={2}>
+              <Alert severity={statusActionDialog.action === 'delete_order' ? 'error' : 'warning'} sx={{ borderRadius: 0 }}>
+                Change status of <strong>{statusActionDialog.order.patient_name}</strong> ({statusActionDialog.order.order_id}) from{' '}
+                <strong>Pending</strong> to <strong>{statusActionDialog.targetStatus}</strong>? This will remove it from the Pending queue.
+              </Alert>
+              <TextField
+                fullWidth
+                multiline
+                minRows={2}
+                size="small"
+                label="Reason / Notes (Optional)"
+                placeholder={
+                  statusActionDialog.action === 'delete_order'
+                    ? 'e.g., Duplicate registration, scan cancelled...'
+                    : 'e.g., Returned to reception, fasting not done, test correction needed...'
+                }
+                value={statusActionNote}
+                onChange={(e) => setStatusActionNote(e.target.value)}
+              />
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setStatusActionDialog(null)} disabled={submittingAction} sx={{ borderRadius: 0 }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color={statusActionDialog?.action === 'delete_order' ? 'error' : 'warning'}
+            disabled={submittingAction || !statusActionDialog}
+            onClick={() =>
+              triggerAction(
+                statusActionDialog.order.id,
+                statusActionDialog.action,
+                { technician_notes: statusActionNote },
+                {
+                  label: `${statusActionDialog.order.patient_name} (${statusActionDialog.order.order_id}) status changed to ${statusActionDialog.targetStatus}.`,
+                  allowUndo: true,
+                }
+              )
+            }
+            sx={{ borderRadius: 0, fontWeight: 700 }}
+          >
+            {submittingAction
+              ? 'Updating...'
+              : statusActionDialog?.action === 'delete_order'
+                ? 'Set to Deleted'
+                : 'Set to Roll Back'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={6000}
+        onClose={() => setSnackbar((s) => ({ ...s, open: false, undoOrderId: null }))}
+      >
+        <Alert
+          severity={snackbar.severity}
+          variant="filled"
+          action={
+            snackbar.undoOrderId ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() =>
+                  triggerAction(
+                    snackbar.undoOrderId,
+                    'restore_pending',
+                    {},
+                    { label: 'Order restored back to Pending.', allowUndo: false }
+                  )
+                }
+              >
+                UNDO
+              </Button>
+            ) : undefined
+          }
+        >
+          {snackbar.message}
+        </Alert>
       </Snackbar>
     </Box>
   );

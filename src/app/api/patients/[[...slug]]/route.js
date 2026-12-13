@@ -5,6 +5,7 @@ import { generatePatientId, generateOrderIds } from '@/lib/utils/idGenerator';
 import { ensureDoctorSchema } from '@/lib/database/ensureDoctorSchema';
 import { ensureMultiTestSchema, attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensurePatientGuardianSchema } from '@/lib/database/ensurePatientGuardianSchema';
+import { ensureOrderStatusSchema } from '@/lib/database/ensureOrderStatusSchema';
 import { logActivity } from '@/lib/utils/auditLogger';
 
 export const runtime = 'nodejs';
@@ -78,7 +79,7 @@ export async function GET(request, context) {
         }
       }
       if (reportStatus === 'Pending') {
-        where.push("(rr.id IS NULL OR rr.status <> 'Finalized') AND po.scan_status NOT IN ('Reported', 'Collected')");
+        where.push("(rr.id IS NULL OR rr.status <> 'Finalized') AND po.scan_status NOT IN ('Reported', 'Collected', 'Deleted', 'Roll Back')");
       } else if (reportStatus === 'Ready') {
         where.push("rr.status = 'Finalized' AND po.scan_status = 'Reported'");
       } else if (reportStatus === 'Collected') {
@@ -260,7 +261,7 @@ export async function GET(request, context) {
     const auth = await requireAuth(request, ['Admin']);
     if (auth.error) return auth.error;
     try {
-      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+      await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema(), ensureOrderStatusSchema()]);
       const patientDbId = Number(slug[0]);
       const [[patient]] = await pool.query('SELECT * FROM patients WHERE id = ?', [patientDbId]);
       if (!patient) {
@@ -300,7 +301,7 @@ export async function POST(request, context) {
   const auth = await requireAuth(request, ['Admin', 'Receptionist']);
   if (auth.error) return auth.error;
 
-  await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+  await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema(), ensureOrderStatusSchema()]);
   const connection = await pool.getConnection();
   try {
     const body = await request.json().catch(() => ({}));
@@ -459,7 +460,7 @@ export async function POST(request, context) {
          discount_amount, discount_reason, discount_authorized_by, net_fee, amount_paid,
          payment_status, payment_method, priority, scan_status,
          registered_by, assigned_technician_id, assigned_radiologist_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Registered', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
       [
         orderId,
         accessionNumber,
@@ -548,7 +549,7 @@ export async function PATCH(request, context) {
     const auth = await requireAuth(request, ['Admin']);
     if (auth.error) return auth.error;
 
-    await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema()]);
+    await Promise.all([ensureDoctorSchema(), ensureMultiTestSchema(), ensurePatientGuardianSchema(), ensureOrderStatusSchema()]);
     const patientDbId = Number(slug[0]);
     const connection = await pool.getConnection();
     try {
@@ -709,14 +710,18 @@ export async function PATCH(request, context) {
         const allowedPriorities = ['Routine', 'Urgent', 'STAT'];
         const priority = allowedPriorities.includes(ord.priority) ? ord.priority : existingOrder.priority;
         const allowedScanStatuses = [
+          'Pending',
           'Registered',
           'Verified',
           'In Progress',
           'Scan Completed',
+          'DICOM Done',
           'Images Verified',
           'Ready for Reporting',
           'Reported',
           'Collected',
+          'Roll Back',
+          'Deleted',
         ];
         const scanStatus = allowedScanStatuses.includes(ord.scan_status) ? ord.scan_status : existingOrder.scan_status;
 
@@ -849,6 +854,7 @@ export async function PATCH(request, context) {
     const auth = await requireAuth(request, ['Admin', 'Technician']);
     if (auth.error) return auth.error;
     try {
+      await ensureOrderStatusSchema();
       const { action, technician_notes, assigned_technician_id, assigned_radiologist_id } =
         await request.json().catch(() => ({}));
       const [[order]] = await pool.query('SELECT * FROM patient_orders WHERE id = ?', [id]);
@@ -858,7 +864,35 @@ export async function PATCH(request, context) {
       const updates = [];
       const params = [];
 
-      if (action === 'verify_patient') {
+      if (action === 'dicom_done') {
+        nextStatus = 'DICOM Done';
+        updates.push('scan_status = ?', 'scan_completed_at = NOW()');
+        params.push(nextStatus);
+        if (!order.assigned_technician_id && auth.user.role === 'Technician') {
+          updates.push('assigned_technician_id = ?');
+          params.push(auth.user.id);
+        }
+      } else if (action === 'roll_back') {
+        nextStatus = 'Roll Back';
+        updates.push('scan_status = ?');
+        params.push(nextStatus);
+        if (!order.assigned_technician_id && auth.user.role === 'Technician') {
+          updates.push('assigned_technician_id = ?');
+          params.push(auth.user.id);
+        }
+      } else if (action === 'delete_order') {
+        nextStatus = 'Deleted';
+        updates.push('scan_status = ?');
+        params.push(nextStatus);
+        if (!order.assigned_technician_id && auth.user.role === 'Technician') {
+          updates.push('assigned_technician_id = ?');
+          params.push(auth.user.id);
+        }
+      } else if (action === 'restore_pending') {
+        nextStatus = 'Pending';
+        updates.push('scan_status = ?');
+        params.push(nextStatus);
+      } else if (action === 'verify_patient') {
         nextStatus = 'Verified';
         updates.push('scan_status = ?', 'patient_verified_at = NOW()');
         params.push(nextStatus);

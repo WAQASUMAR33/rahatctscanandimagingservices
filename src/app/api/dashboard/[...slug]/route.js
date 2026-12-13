@@ -39,8 +39,8 @@ export async function GET(request, context) {
                   COALESCE(SUM(net_fee), 0) AS totalRevenue,
                   COALESCE(SUM(amount_paid), 0) AS totalCollected,
                   COALESCE(SUM(discount_amount), 0) AS totalDiscounts,
-                  SUM(CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 1 ELSE 0 END) AS pendingScans,
-                  SUM(CASE WHEN scan_status IN ('Scan Completed', 'Images Verified') THEN 1 ELSE 0 END) AS pendingVerificationOrUpload,
+                  SUM(CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 1 ELSE 0 END) AS pendingScans,
+                  SUM(CASE WHEN scan_status IN ('Scan Completed', 'DICOM Done', 'Images Verified') THEN 1 ELSE 0 END) AS pendingVerificationOrUpload,
                   SUM(CASE WHEN scan_status = 'Ready for Reporting' THEN 1 ELSE 0 END) AS readyForReporting,
                   SUM(CASE WHEN scan_status = 'Reported' THEN 1 ELSE 0 END) AS readyReports,
                   SUM(CASE WHEN scan_status = 'Collected' THEN 1 ELSE 0 END) AS collectedReports
@@ -143,7 +143,7 @@ export async function GET(request, context) {
            LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
            WHERE po.assigned_radiologist_id = ?
              AND (rr.id IS NULL OR rr.status <> 'Finalized')
-             AND po.scan_status NOT IN ('Reported', 'Collected')`,
+             AND po.scan_status NOT IN ('Reported', 'Collected', 'Deleted', 'Roll Back')`,
           [auth.user.id]
         );
         const [[myReports]] = await pool.query(

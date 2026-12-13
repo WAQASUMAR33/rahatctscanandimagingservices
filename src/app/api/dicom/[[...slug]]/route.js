@@ -1035,7 +1035,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
                scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
@@ -1365,7 +1365,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
                scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
@@ -1718,7 +1718,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END,
+           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
                scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
@@ -2127,7 +2127,7 @@ export async function PATCH(request, context) {
 
       await pool.query(
         `UPDATE patient_orders
-         SET scan_status = CASE WHEN scan_status IN ('Registered', 'Verified', 'In Progress') THEN 'Scan Completed' ELSE scan_status END
+         SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END
          WHERE id = ?`,
         [order.id]
       );
@@ -2172,7 +2172,7 @@ export async function PATCH(request, context) {
       if (study.order_db_id && verification_status === 'Verified') {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Registered','Verified','In Progress','Scan Completed') THEN 'Images Verified' ELSE scan_status END
+           SET scan_status = CASE WHEN scan_status IN ('Pending','Registered','Verified','In Progress','Scan Completed','DICOM Done') THEN 'Images Verified' ELSE scan_status END
            WHERE id = ?`,
           [study.order_db_id]
         );

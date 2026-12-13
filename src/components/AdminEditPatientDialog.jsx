@@ -32,14 +32,18 @@ const GUARDIAN_RELATIONS = [
 ];
 
 const SCAN_STATUSES = [
+  'Pending',
   'Registered',
   'Verified',
   'In Progress',
   'Scan Completed',
+  'DICOM Done',
   'Images Verified',
   'Ready for Reporting',
   'Reported',
   'Collected',
+  'Roll Back',
+  'Deleted',
 ];
 
 const PAYMENT_METHODS = ['Cash', 'Card', 'Bank Transfer', 'Online'];
@@ -64,7 +68,7 @@ function buildOrderForm(order) {
     amount_paid: Number(order.amount_paid || 0),
     payment_method: order.payment_method || 'Cash',
     priority: order.priority || 'Routine',
-    scan_status: order.scan_status || 'Registered',
+    scan_status: order.scan_status || 'Pending',
     assigned_technician_id: order.assigned_technician_id || '',
     assigned_radiologist_id: order.assigned_radiologist_id || '',
     technician_notes: order.technician_notes || '',
