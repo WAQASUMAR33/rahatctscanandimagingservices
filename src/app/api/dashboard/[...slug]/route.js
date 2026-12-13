@@ -137,25 +137,34 @@ export async function GET(request, context) {
       }
 
       if (role === 'Radiologist') {
-        const [[myAssigned]] = await pool.query(
-          `SELECT COUNT(*) AS total
-           FROM patient_orders po
-           LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
-           WHERE po.assigned_radiologist_id = ?
-             AND (rr.id IS NULL OR rr.status <> 'Finalized')
-             AND po.scan_status NOT IN ('Reported', 'Collected', 'Deleted', 'Roll Back')`,
-          [auth.user.id]
-        );
-        const [[myReports]] = await pool.query(
-          `SELECT SUM(CASE WHEN status='Draft' THEN 1 ELSE 0 END) AS myDrafts,
-                  SUM(CASE WHEN status='Finalized' THEN 1 ELSE 0 END) AS myFinalized
-           FROM radiology_reports WHERE radiologist_id = ?`,
-          [auth.user.id]
-        );
+        const [[[myAssigned]], [[dicomDoneReady]], [[myReports]]] = await Promise.all([
+          pool.query(
+            `SELECT COUNT(*) AS total
+             FROM patient_orders po
+             LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
+             WHERE po.assigned_radiologist_id = ?
+               AND (rr.id IS NULL OR rr.status <> 'Finalized')
+               AND po.scan_status NOT IN ('Reported', 'Collected', 'Deleted', 'Roll Back')`,
+            [auth.user.id]
+          ),
+          pool.query(
+            `SELECT COUNT(*) AS total
+             FROM patient_orders po
+             LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
+             WHERE po.scan_status = 'DICOM Done'
+               AND (rr.id IS NULL OR rr.status <> 'Finalized')`
+          ),
+          pool.query(
+            `SELECT SUM(CASE WHEN status='Draft' THEN 1 ELSE 0 END) AS myDrafts,
+                    SUM(CASE WHEN status='Finalized' THEN 1 ELSE 0 END) AS myFinalized
+             FROM radiology_reports WHERE radiologist_id = ?`,
+            [auth.user.id]
+          ),
+        ]);
         return NextResponse.json({
           role,
           assignedToMe: myAssigned.total || 0,
-          imagesReady: ordersAll.readyForReporting || 0,
+          imagesReady: dicomDoneReady.total || 0,
           verifiedStudies: studiesCount.verifiedCount || 0,
           draftReports: myReports.myDrafts || 0,
           finalizedReports: myReports.myFinalized || 0,

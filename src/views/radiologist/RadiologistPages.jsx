@@ -862,7 +862,10 @@ export function RadiologistDashboardPage() {
   const radiant = useRadiantLauncher();
 
   useEffect(() => {
-    Promise.all([api.get('/dashboard/summary'), api.get('/patients/orders')]).then(([sumRes, ordRes]) => {
+    Promise.all([
+      api.get('/dashboard/summary'),
+      api.get('/patients/orders', { params: { status: 'DICOM Done', reportStatus: 'Pending' } }),
+    ]).then(([sumRes, ordRes]) => {
       setData(sumRes.data);
       setOrders(ordRes.data.orders || []);
     });
@@ -905,7 +908,7 @@ export function RadiologistDashboardPage() {
 
       <Card>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Patient Reporting Queue</Typography>
+          <Typography variant="h6" gutterBottom>Patient Reporting Queue (DICOM Done)</Typography>
           <PatientFilterBar
             search={search}
             onSearchChange={setSearch}
@@ -943,7 +946,7 @@ export function RadiologistDashboardPage() {
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Imaging</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {filteredOrders.slice(0, 15).map((o) => (
+                {filteredOrders.map((o) => (
                   <TableRow key={o.id} hover>
                     <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
                     <TableCell><OrderedTestsList orderedTests={o.ordered_tests} fallbackTitle={o.test_title_snapshot} fallbackIds={o.test_id_snapshot} compact /></TableCell>
@@ -970,7 +973,7 @@ export function RadiologistDashboardPage() {
                   </TableRow>
                 ))}
                 {filteredOrders.length === 0 && (
-                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No matching patients in reporting queue.</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No patients with &quot;DICOM Done&quot; status awaiting reporting.</TableCell></TableRow>
                 )}
               </TableBody>
             </Table>
