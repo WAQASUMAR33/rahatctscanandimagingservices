@@ -143,8 +143,8 @@ export async function GET(request, context) {
              FROM patient_orders po
              LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
              WHERE po.assigned_radiologist_id = ?
-               AND (rr.id IS NULL OR rr.status <> 'Finalized')
-               AND po.scan_status NOT IN ('Reported', 'Collected', 'Deleted', 'Roll Back')`,
+               AND po.scan_status = 'DICOM Done'
+               AND (rr.id IS NULL OR rr.status <> 'Finalized')`,
             [auth.user.id]
           ),
           pool.query(

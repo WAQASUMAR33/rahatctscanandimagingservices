@@ -1002,6 +1002,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
       const params = {};
       if (mode === 'assigned') {
         params.assignedToMe = 'true';
+        params.status = 'DICOM Done';
         params.reportStatus = 'Pending';
       }
       if (mode === 'ready' || mode === 'queue') params.status = 'Images Verified,Ready for Reporting,Scan Completed';
@@ -1063,7 +1064,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   }
 
   const titles = {
-    assigned: ['Assigned Patients', 'In-progress patients assigned to you for reporting (excludes finalized reports)'],
+    assigned: ['Assigned Patients (DICOM Done)', 'Assigned patients with DICOM Done status ready for reporting (excludes finalized reports)'],
     ready: ['Images Ready for Review', 'Studies whose CT images have been verified by Technologists'],
     queue: ['Radiology Reporting Queue', 'Review associated Hitachi CT imaging studies and author reports'],
   };
