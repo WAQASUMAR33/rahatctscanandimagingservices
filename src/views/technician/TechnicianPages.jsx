@@ -987,15 +987,14 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
   const [verifyingId, setVerifyingId] = useState(null);
   const [search, setSearch] = useState('');
   const [matchFilter, setMatchFilter] = useState('All');
-  const [verifyFilter, setVerifyFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success', undoStudyId: null });
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setRefreshing(true);
     try {
-      const params = mode === 'verify' ? { verificationStatus: 'Pending' } : {};
+      const params = mode === 'verify' ? { verificationStatus: 'Pending' } : { pendingOnly: 'true' };
       const res = await api.get('/dicom/studies', { params });
       setStudies(res.data.studies || []);
       setActiveUploads(res.data.activeUploads || []);
@@ -1071,19 +1070,57 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
     }
   };
 
-  const handleGenerateZip = async (studyId) => {
+  const handleStatusChange = async (study, nextStatus) => {
+    if (!study?.id || !nextStatus || nextStatus === 'Pending') return;
+    setVerifyingId(study.id);
     try {
-      const res = await api.post(`/dicom/studies/${studyId}/zip`);
-      setSnackbar({ open: true, message: res.data.message, severity: 'success' });
+      const res = await api.patch(`/dicom/studies/${study.id}/status`, { status: nextStatus });
+      setSnackbar({
+        open: true,
+        message: `${study.patient_name || study.patient_name_dicom || 'Patient'} updated to ${nextStatus}.`,
+        severity: 'success',
+        undoStudyId: study.id,
+      });
       load();
     } catch (err) {
-      setSnackbar({ open: true, message: err.response?.data?.message || 'ZIP generation failed.', severity: 'error' });
+      setSnackbar({
+        open: true,
+        message: err.response?.data?.message || 'Failed to update status.',
+        severity: 'error',
+        undoStudyId: null,
+      });
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const handleUndoStatus = async (studyId) => {
+    if (!studyId) return;
+    setVerifyingId(studyId);
+    try {
+      await api.patch(`/dicom/studies/${studyId}/status`, { status: 'Pending' });
+      setSnackbar({
+        open: true,
+        message: 'Patient status restored back to Pending.',
+        severity: 'info',
+        undoStudyId: null,
+      });
+      load();
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err.response?.data?.message || 'Failed to undo status change.',
+        severity: 'error',
+        undoStudyId: null,
+      });
+    } finally {
+      setVerifyingId(null);
     }
   };
 
   const filteredStudies = filterPatientRecords(
     studies,
-    { search, dateFrom, dateTo, selects: { match_status: matchFilter, verification_status: verifyFilter } },
+    { search, dateFrom, dateTo, selects: { match_status: matchFilter } },
     { getDateValue: (s) => s.storage_date || s.received_at }
   ).sort((a, b) => {
     const aUnlinked = !a.order_db_id || a.match_status !== 'Matched' ? 0 : 1;
@@ -1096,7 +1133,7 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
     <Box>
       <PageHeader
         title="DICOM & Imaging Studies"
-        subtitle="Link Hitachi CT studies to registered patients, monitor live image uploads, and verify or reject study quality"
+        subtitle="Pending patients only — link unlinked Hitachi CT studies to patients and update status to DICOM Done or Roll Back"
         actions={
           <Button
             size="small"
@@ -1226,19 +1263,6 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                 ],
                 md: 2,
               },
-              {
-                key: 'verification_status',
-                label: 'Verification',
-                value: verifyFilter,
-                onChange: setVerifyFilter,
-                options: [
-                  { value: 'All', label: 'All Verification' },
-                  { value: 'Pending', label: 'Pending' },
-                  { value: 'Verified', label: 'Verified' },
-                  { value: 'Rejected', label: 'Rejected' },
-                ],
-                md: 2,
-              },
             ]}
             dateFrom={dateFrom}
             dateTo={dateTo}
@@ -1249,7 +1273,7 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
           />
           <TableContainer>
             <Table size="small">
-              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Verification</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Patient Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
                 {filteredStudies.map((s) => (
                   <TableRow key={s.id} hover>
@@ -1268,77 +1292,46 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                     <TableCell><StatusChip status={s.source_type} /> ({s.instance_count})</TableCell>
                     <TableCell><StatusChip status={s.match_status} /></TableCell>
                     <TableCell>
-                      <StatusChip status={s.verification_status} />
-                      {s.verified_by_name && (
-                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.4 }}>
-                          by {s.verified_by_name}
-                        </Typography>
-                      )}
-                      {s.verification_notes && (
-                        <Typography
-                          variant="caption"
-                          color={s.verification_status === 'Rejected' ? 'error.main' : 'text.secondary'}
-                          display="block"
-                          sx={{ maxWidth: 180 }}
-                        >
-                          {s.verification_notes}
-                        </Typography>
-                      )}
+                      <StatusChip status={s.patient_status || 'Pending'} />
                     </TableCell>
                     <TableCell align="right">
                       {s.storage_status === 'Purged' ? (
                         <StatusChip status="Purged" />
                       ) : (
-                        <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap">
+                        <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center" flexWrap="wrap">
                           {s.match_status !== 'Matched' && (
                             <Button size="small" variant="contained" color="primary" startIcon={<LinkIcon />} onClick={() => openMatchDialog(s)}>
                               Link Patient
                             </Button>
                           )}
-                          <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openPreview(s.id)}>Inspect</Button>
-                          {s.verification_status !== 'Verified' && (
-                            <Tooltip
-                              title={
-                                s.match_status !== 'Matched'
-                                  ? 'Link study to a registered patient first before verifying'
-                                  : 'Verify study images as quality-approved'
-                              }
-                            >
-                              <span>
-                                <Button
-                                  size="small"
-                                  variant="contained"
-                                  color="success"
-                                  startIcon={<CheckCircleIcon />}
-                                  disabled={s.match_status !== 'Matched' || verifyingId === s.id}
-                                  onClick={() => handleVerify(s.id, 'Verified')}
+                          <Tooltip
+                            title={
+                              s.match_status !== 'Matched' || !s.order_db_id
+                                ? 'Link this study to a registered patient first'
+                                : 'Change patient status from Pending to DICOM Done or Roll Back'
+                            }
+                          >
+                            <span>
+                              <FormControl size="small" sx={{ minWidth: 155 }}>
+                                <Select
+                                  value="Pending"
+                                  disabled={s.match_status !== 'Matched' || !s.order_db_id || verifyingId === s.id}
+                                  onChange={(e) => handleStatusChange(s, e.target.value)}
+                                  sx={{ borderRadius: 0, fontSize: '0.82rem', fontWeight: 600, bgcolor: '#ffffff' }}
                                 >
-                                  Verify
-                                </Button>
-                              </span>
-                            </Tooltip>
-                          )}
-                          {s.verification_status !== 'Rejected' && (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="error"
-                              startIcon={<CancelIcon />}
-                              disabled={verifyingId === s.id}
-                              onClick={() => {
-                                setRejectStudy(s);
-                                setRejectNotes(s.verification_notes || '');
-                              }}
-                            >
-                              Reject
-                            </Button>
-                          )}
+                                  <MenuItem value="Pending">Pending</MenuItem>
+                                  <MenuItem value="DICOM Done">DICOM Done</MenuItem>
+                                  <MenuItem value="Roll Back">Roll Back</MenuItem>
+                                </Select>
+                              </FormControl>
+                            </span>
+                          </Tooltip>
                         </Stack>
                       )}
                     </TableCell>
                   </TableRow>
                 ))}
-                {studies.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies in this queue yet.</TableCell></TableRow>}
+                {filteredStudies.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No pending DICOM studies in this queue.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
@@ -1521,8 +1514,24 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
         </DialogActions>
       </Dialog>
 
-      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
-        <Alert severity={snackbar.severity} variant="filled">{snackbar.message}</Alert>
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={6000}
+        onClose={() => setSnackbar((s) => ({ ...s, open: false, undoStudyId: null }))}
+      >
+        <Alert
+          severity={snackbar.severity}
+          variant="filled"
+          action={
+            snackbar.undoStudyId ? (
+              <Button color="inherit" size="small" onClick={() => handleUndoStatus(snackbar.undoStudyId)}>
+                UNDO
+              </Button>
+            ) : undefined
+          }
+        >
+          {snackbar.message}
+        </Alert>
       </Snackbar>
     </Box>
   );

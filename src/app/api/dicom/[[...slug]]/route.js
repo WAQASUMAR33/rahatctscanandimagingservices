@@ -13,6 +13,7 @@ import { getDoctorProfileForUser, buildDoctorPatientScope } from '@/lib/database
 import { attachOrderTests } from '@/lib/database/ensureMultiTestSchema';
 import { ensureStorageRetentionSchema } from '@/lib/database/ensureStorageRetentionSchema';
 import { ensureSeriesSchema } from '@/lib/database/ensureSeriesSchema';
+import { ensureOrderStatusSchema } from '@/lib/database/ensureOrderStatusSchema';
 import {
   fetchActiveUploadJobs,
   markUploadJobCompleted,
@@ -174,9 +175,22 @@ export async function GET(request, context) {
       const matchStatus = searchParams.get('matchStatus');
       const verificationStatus = searchParams.get('verificationStatus');
       const excludeFinalized = searchParams.get('excludeFinalized');
+      const pendingOnly = searchParams.get('pendingOnly');
       const search = searchParams.get('search');
       const where = [];
       const params = [];
+
+      const patientStatusExpr = `
+        CASE
+          WHEN po.id IS NULL THEN 'Pending'
+          WHEN po.scan_status = 'Deleted' THEN 'Deleted'
+          WHEN po.scan_status = 'Roll Back' THEN 'Roll Back'
+          WHEN po.scan_status = 'Collected' THEN 'Received'
+          WHEN po.scan_status = 'Reported' OR rr.status = 'Finalized' THEN 'Report Prepared'
+          WHEN po.scan_status = 'DICOM Done' THEN 'DICOM Done'
+          ELSE 'Pending'
+        END
+      `;
 
       if (matchStatus && ['Matched', 'Unmatched'].includes(matchStatus)) {
         where.push('ds.match_status = ?');
@@ -189,6 +203,11 @@ export async function GET(request, context) {
       if (excludeFinalized === 'true') {
         where.push("(rr.id IS NULL OR rr.status <> 'Finalized') AND (po.id IS NULL OR po.scan_status NOT IN ('Reported', 'Collected'))");
       }
+      if (pendingOnly === 'true') {
+        where.push(
+          "((po.id IS NOT NULL AND (rr.id IS NULL OR rr.status <> 'Finalized') AND po.scan_status NOT IN ('DICOM Done', 'Roll Back', 'Deleted', 'Reported', 'Collected')) OR (po.id IS NULL AND ds.verification_status <> 'Rejected'))"
+        );
+      }
       if (search && search.trim()) {
         const s = `%${search.trim()}%`;
         where.push('(ds.study_uid LIKE ? OR ds.accession_number LIKE ? OR ds.patient_id_dicom LIKE ? OR ds.patient_name_dicom LIKE ? OR p.full_name LIKE ? OR po.order_id LIKE ?)');
@@ -200,6 +219,7 @@ export async function GET(request, context) {
         `SELECT ds.*,
                 p.patient_id, p.full_name AS patient_name, p.age, p.gender,
                 po.order_id, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
+                (${patientStatusExpr}) AS patient_status,
                 rr.id AS report_db_id, rr.report_id, rr.status AS report_status,
                 v.full_name AS verified_by_name,
                 za.id AS archive_db_id, za.archive_id, za.file_size AS archive_size, za.created_at AS archive_created_at,
@@ -1035,8 +1055,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
-               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           SET scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
         );
@@ -1365,8 +1384,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
-               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           SET scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
         );
@@ -1718,8 +1736,7 @@ export async function POST(request, context) {
       if (matchedOrder) {
         await pool.query(
           `UPDATE patient_orders
-           SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END,
-               scan_completed_at = COALESCE(scan_completed_at, NOW())
+           SET scan_completed_at = COALESCE(scan_completed_at, NOW())
            WHERE id = ?`,
           [matchedOrder.id]
         );
@@ -2127,7 +2144,7 @@ export async function PATCH(request, context) {
 
       await pool.query(
         `UPDATE patient_orders
-         SET scan_status = CASE WHEN scan_status IN ('Pending', 'Registered', 'Verified', 'In Progress') THEN 'DICOM Done' ELSE scan_status END
+         SET scan_completed_at = COALESCE(scan_completed_at, NOW())
          WHERE id = ?`,
         [order.id]
       );
@@ -2144,6 +2161,75 @@ export async function PATCH(request, context) {
     } catch (err) {
       console.error('[DICOM] Match error:', err);
       return NextResponse.json({ message: 'Failed to match study.' }, { status: 500 });
+    }
+  }
+
+  // PATCH /api/dicom/studies/:id/status — Technologist/Admin status change (DICOM Done, Roll Back, Pending)
+  if (slug.length === 3 && slug[0] === 'studies' && slug[2] === 'status') {
+    const auth = await requireAuth(request, ['Admin', 'Technician']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureOrderStatusSchema();
+      const studyId = Number(slug[1]);
+      const { status, notes = '' } = await request.json().catch(() => ({}));
+      if (!['DICOM Done', 'Roll Back', 'Pending'].includes(status)) {
+        return NextResponse.json({ message: 'Status must be DICOM Done, Roll Back, or Pending.' }, { status: 400 });
+      }
+      const [[study]] = await pool.query('SELECT * FROM dicom_studies WHERE id = ?', [studyId]);
+      if (!study) return NextResponse.json({ message: 'Study not found.' }, { status: 404 });
+      if (!study.order_db_id) {
+        return NextResponse.json({ message: 'Please link this study to a registered patient first.' }, { status: 400 });
+      }
+
+      const nextVerifyStatus = status === 'DICOM Done' ? 'Verified' : status === 'Roll Back' ? 'Rejected' : 'Pending';
+      await pool.query(
+        `UPDATE dicom_studies
+         SET verification_status = ?, verified_by = ?, verified_at = NOW(), verification_notes = ?
+         WHERE id = ?`,
+        [nextVerifyStatus, auth.user.id, String(notes || '').trim() || null, studyId]
+      );
+
+      if (status === 'DICOM Done') {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = 'DICOM Done',
+               scan_completed_at = COALESCE(scan_completed_at, NOW()),
+               assigned_technician_id = COALESCE(assigned_technician_id, ?)
+           WHERE id = ?`,
+          [auth.user.role === 'Technician' ? auth.user.id : null, study.order_db_id]
+        );
+      } else {
+        await pool.query(
+          `UPDATE patient_orders
+           SET scan_status = ?,
+               technician_notes = CASE WHEN ? <> '' THEN ? ELSE technician_notes END
+           WHERE id = ?`,
+          [status, String(notes || '').trim(), String(notes || '').trim(), study.order_db_id]
+        );
+      }
+
+      await logDicomEvent({
+        level: status === 'Roll Back' ? 'WARN' : 'INFO',
+        eventType: 'STUDY_STATUS_UPDATED',
+        message: `Study ${study.study_uid} patient status changed to ${status}.`,
+        studyUid: study.study_uid,
+        userId: auth.user.id,
+      });
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: `DICOM_STUDY_STATUS_${status.replace(/\s+/g, '_').toUpperCase()}`,
+        module: 'DICOM Studies',
+        entityType: 'DicomStudy',
+        entityId: study.study_uid,
+        newValues: { status, verification_status: nextVerifyStatus, notes },
+      });
+
+      return NextResponse.json({ message: `Patient status updated to ${status}.`, status });
+    } catch (err) {
+      console.error('[DICOM] Study status update error:', err);
+      return NextResponse.json({ message: 'Failed to update patient status.' }, { status: 500 });
     }
   }
 
