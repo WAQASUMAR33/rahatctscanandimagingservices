@@ -915,7 +915,7 @@ export function PatientListPage() {
     <Box>
       <PageHeader
         title="Patient List & Report Status"
-        subtitle="Track patient registrations, referred doctors, radiologists, and report status (Waiting, Report Prepared, Received) with dates"
+        subtitle="Track patient registrations, referred doctors, radiologists, and status (Pending, DICOM Done, Report Prepared, Received, Roll Back, Deleted)"
       />
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -924,8 +924,8 @@ export function PatientListPage() {
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <StatCard
-            title="Waiting"
-            value={stats.waitingCount || 0}
+            title="Pending"
+            value={stats.pendingCount ?? stats.waitingCount ?? 0}
             subtitle="Scan / reporting pending"
             icon={<HourglassTopIcon />}
             color="warning.main"
@@ -971,9 +971,12 @@ export function PatientListPage() {
                 },
                 options: [
                   { value: 'All', label: 'All Statuses' },
-                  { value: 'Waiting', label: 'Waiting' },
+                  { value: 'Pending', label: 'Pending' },
+                  { value: 'DICOM Done', label: 'DICOM Done' },
                   { value: 'Report Prepared', label: 'Report Prepared' },
                   { value: 'Received', label: 'Received' },
+                  { value: 'Roll Back', label: 'Roll Back' },
+                  { value: 'Deleted', label: 'Deleted' },
                 ],
                 md: 2,
               },
@@ -1020,7 +1023,7 @@ export function PatientListPage() {
                   <TableCell>Referred By</TableCell>
                   <TableCell>Radiologist</TableCell>
                   <TableCell>Status</TableCell>
-                  <TableCell>Dates (Waiting / Prepared / Received)</TableCell>
+                  <TableCell>Dates (Pending / Prepared / Received)</TableCell>
                   <TableCell align="right">Details</TableCell>
                 </TableRow>
               </TableHead>
@@ -1063,8 +1066,8 @@ export function PatientListPage() {
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <StatusChip status={p.patient_report_status || 'Waiting'} />
-                      {p.scan_status && (
+                      <StatusChip status={p.patient_report_status || 'Pending'} />
+                      {p.scan_status && p.scan_status !== p.patient_report_status && (
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
                           Stage: {p.scan_status}
                         </Typography>
@@ -1072,7 +1075,7 @@ export function PatientListPage() {
                     </TableCell>
                     <TableCell>
                       <Typography variant="caption" display="block">
-                        <strong>Waiting:</strong> {formatDateTime(p.waiting_since || p.created_at)}
+                        <strong>Pending:</strong> {formatDateTime(p.waiting_since || p.created_at)}
                       </Typography>
                       <Typography
                         variant="caption"
@@ -1180,7 +1183,7 @@ export function PatientListPage() {
                 <Grid size={{ xs: 12, sm: 4 }}>
                   <Typography variant="caption" color="text.secondary" display="block">Current Report Status</Typography>
                   <Box sx={{ mt: 0.4 }}>
-                    <StatusChip status={selectedPatient.patient_report_status || 'Waiting'} />
+                    <StatusChip status={selectedPatient.patient_report_status || 'Pending'} />
                   </Box>
                 </Grid>
 
@@ -1253,7 +1256,7 @@ export function PatientListPage() {
                     <Card variant="outlined" sx={{ bgcolor: '#fffbeb', borderColor: '#fde68a' }}>
                       <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
                         <Typography variant="caption" fontWeight={700} color="warning.main" display="block">
-                          1. WAITING (REGISTERED)
+                          1. PENDING (REGISTERED)
                         </Typography>
                         <Typography variant="body2" fontWeight={600} sx={{ mt: 0.4 }}>
                           {formatDateTime(selectedPatient.waiting_since || selectedPatient.created_at)}

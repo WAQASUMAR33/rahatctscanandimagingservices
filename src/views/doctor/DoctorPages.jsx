@@ -72,7 +72,7 @@ export function DoctorDashboardPage() {
     },
     {
       getDateValue: (p) => p.waiting_since || p.created_at,
-      selectGetters: { patient_report_status: (p) => p.patient_report_status || 'Waiting' },
+      selectGetters: { patient_report_status: (p) => p.patient_report_status || 'Pending' },
     }
   );
 
@@ -105,7 +105,7 @@ export function DoctorDashboardPage() {
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
               <StatCard
-                title="Waiting"
+                title="Pending"
                 value={data.stats?.waitingCount || 0}
                 subtitle="Scan / reporting pending"
                 icon={<HourglassTopIcon />}
@@ -143,9 +143,12 @@ export function DoctorDashboardPage() {
                     onChange: setStatusFilter,
                     options: [
                       { value: 'All', label: 'All Statuses' },
-                      { value: 'Waiting', label: 'Waiting' },
+                      { value: 'Pending', label: 'Pending' },
+                      { value: 'DICOM Done', label: 'DICOM Done' },
                       { value: 'Report Prepared', label: 'Report Prepared' },
                       { value: 'Received', label: 'Received' },
+                      { value: 'Roll Back', label: 'Roll Back' },
+                      { value: 'Deleted', label: 'Deleted' },
                     ],
                   },
                   {
@@ -197,11 +200,11 @@ export function DoctorDashboardPage() {
                         </TableCell>
                         <TableCell>{p.radiologist_name || 'Unassigned'}</TableCell>
                         <TableCell>
-                          <StatusChip status={p.patient_report_status || 'Waiting'} />
+                          <StatusChip status={p.patient_report_status || 'Pending'} />
                         </TableCell>
                         <TableCell>
                           <Typography variant="caption" display="block">
-                            Waiting: {formatDateTime(p.waiting_since || p.created_at)}
+                            Pending: {formatDateTime(p.waiting_since || p.created_at)}
                           </Typography>
                           {p.report_prepared_at && (
                             <Typography variant="caption" color="info.main" display="block">
@@ -296,9 +299,12 @@ export function DoctorPatientsPage() {
                 onChange: setStatusFilter,
                 options: [
                   { value: 'All', label: 'All Statuses' },
-                  { value: 'Waiting', label: 'Waiting' },
+                  { value: 'Pending', label: 'Pending' },
+                  { value: 'DICOM Done', label: 'DICOM Done' },
                   { value: 'Report Prepared', label: 'Report Prepared' },
                   { value: 'Received', label: 'Received' },
+                  { value: 'Roll Back', label: 'Roll Back' },
+                  { value: 'Deleted', label: 'Deleted' },
                 ],
               },
               {
@@ -362,11 +368,11 @@ export function DoctorPatientsPage() {
                     </TableCell>
                     <TableCell>{p.radiologist_name || 'Unassigned'}</TableCell>
                     <TableCell>
-                      <StatusChip status={p.patient_report_status || 'Waiting'} />
+                      <StatusChip status={p.patient_report_status || 'Pending'} />
                     </TableCell>
                     <TableCell>
                       <Typography variant="caption" display="block">
-                        <strong>Waiting:</strong> {formatDateTime(p.waiting_since || p.created_at)}
+                        <strong>Pending:</strong> {formatDateTime(p.waiting_since || p.created_at)}
                       </Typography>
                       <Typography variant="caption" display="block" color={p.report_prepared_at ? 'info.main' : 'text.secondary'}>
                         <strong>Prepared:</strong> {formatDateTime(p.report_prepared_at)}

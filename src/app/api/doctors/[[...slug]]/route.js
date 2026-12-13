@@ -38,9 +38,12 @@ export async function GET(request, context) {
       try {
         const statusExpr = `
           CASE
+            WHEN po.scan_status = 'Deleted' THEN 'Deleted'
+            WHEN po.scan_status = 'Roll Back' THEN 'Roll Back'
             WHEN po.scan_status = 'Collected' THEN 'Received'
             WHEN po.scan_status = 'Reported' OR rr.status = 'Finalized' THEN 'Report Prepared'
-            ELSE 'Waiting'
+            WHEN po.scan_status = 'DICOM Done' THEN 'DICOM Done'
+            ELSE 'Pending'
           END
         `;
 
@@ -59,7 +62,8 @@ export async function GET(request, context) {
         const [[[kpi]], [[studiesKpi]], [recentPatients]] = await Promise.all([
           pool.query(
             `SELECT COUNT(*) AS totalPatients,
-                    SUM(CASE WHEN (${statusExpr}) = 'Waiting' THEN 1 ELSE 0 END) AS waitingCount,
+                    SUM(CASE WHEN (${statusExpr}) = 'Pending' THEN 1 ELSE 0 END) AS waitingCount,
+                    SUM(CASE WHEN (${statusExpr}) = 'DICOM Done' THEN 1 ELSE 0 END) AS dicomDoneCount,
                     SUM(CASE WHEN (${statusExpr}) = 'Report Prepared' THEN 1 ELSE 0 END) AS preparedCount,
                     SUM(CASE WHEN (${statusExpr}) = 'Received' THEN 1 ELSE 0 END) AS receivedCount
              ${basePatientJoin}`,
@@ -131,9 +135,12 @@ export async function GET(request, context) {
         const statusFilter = String(searchParams.get('status') || 'All').trim();
         const statusExpr = `
           CASE
+            WHEN po.scan_status = 'Deleted' THEN 'Deleted'
+            WHEN po.scan_status = 'Roll Back' THEN 'Roll Back'
             WHEN po.scan_status = 'Collected' THEN 'Received'
             WHEN po.scan_status = 'Reported' OR rr.status = 'Finalized' THEN 'Report Prepared'
-            ELSE 'Waiting'
+            WHEN po.scan_status = 'DICOM Done' THEN 'DICOM Done'
+            ELSE 'Pending'
           END
         `;
 
@@ -145,7 +152,7 @@ export async function GET(request, context) {
           const s = `%${search}%`;
           params.push(s, s, s, s, s);
         }
-        if (['Waiting', 'Report Prepared', 'Received'].includes(statusFilter)) {
+        if (['Pending', 'DICOM Done', 'Report Prepared', 'Received', 'Roll Back', 'Deleted'].includes(statusFilter)) {
           where.push(`(${statusExpr}) = ?`);
           params.push(statusFilter);
         }

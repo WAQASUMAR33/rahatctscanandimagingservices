@@ -65,7 +65,7 @@ const STATUS_TONE_MAP = {
   Purged: 'neutral',
 };
 
-const LIVE_PULSE_STATUSES = new Set(['Waiting', 'In Progress', 'Connected', 'Active', 'STAT']);
+const LIVE_PULSE_STATUSES = new Set(['Pending', 'Waiting', 'In Progress', 'Connected', 'Active', 'STAT']);
 
 export default function StatusChip({ status, size = 'small' }) {
   const toneKey = STATUS_TONE_MAP[status] || 'neutral';
