@@ -78,7 +78,10 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   const marginX = 12;
   const rightX = pageW - marginX; // 198 mm
   const contentW = rightX - marginX; // 186 mm
-  const maxContentY = 256; // reserve compact bottom space for electronic signature, clinical notes paragraph & page counter
+  const maxContentY = 258; // reserve compact bottom space for electronic signature, clinical notes paragraph & page counter
+  const bodyFontSize = 9.0;
+  const bodyLineStep = 4.15;
+  const bodyParaGap = 0.9;
 
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const tagline = (branding.tagline || '').trim();
@@ -190,10 +193,15 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
 
   let y = drawHeader();
 
-  const ensureSpace = (neededMm = 8) => {
+  const ensureSpace = (neededMm = 7) => {
     if (y + neededMm > maxContentY) {
+      const prevFont = doc.getFont();
+      const prevSize = doc.getFontSize();
       doc.addPage();
       y = drawHeader();
+      doc.setFont(prevFont.fontName || 'helvetica', prevFont.fontStyle || 'normal');
+      doc.setFontSize(prevSize || bodyFontSize);
+      doc.setTextColor(0, 0, 0);
     }
   };
 
@@ -201,15 +209,15 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
   // 2. PATIENT INFORMATION BLOCK (Matching exact 2-column paired layout)
   // =========================================================================
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
+  doc.setFontSize(10);
   doc.setTextColor(0, 0, 0);
   doc.text('Patient Information:', marginX, y);
-  y += 6.5;
+  y += 5.5;
 
   const col1LabelX = marginX;
-  const col1ValX = marginX + 42;
+  const col1ValX = marginX + 41;
   const col2LabelX = marginX + 98;
-  const col2ValX = marginX + 132;
+  const col2ValX = marginX + 131;
 
   const guardianFormatted = report.guardian_name
     ? `${report.guardian_relation ? `${report.guardian_relation} ` : ''}${String(report.guardian_name).trim().toUpperCase()}`
@@ -224,124 +232,164 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     ['Address:', report.address || '—', 'Printing Date:', printTimestamp],
   ];
 
-  doc.setFontSize(9.2);
+  doc.setFontSize(8.9);
   for (const [l1, v1, l2, v2] of pairedRows) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(30, 41, 59);
     doc.text(l1, col1LabelX, y);
     doc.text(l2, col2LabelX, y);
 
-    doc.setFont('helvetica', l1 === 'Name:' || l1 === 'Patient ID:' ? 'bold' : 'normal');
+    const isBoldCol1 = l1 === 'Name:' || l1 === 'Patient ID:';
+    doc.setFont('helvetica', isBoldCol1 ? 'bold' : 'normal');
     doc.setTextColor(0, 0, 0);
-    const w1 = doc.splitTextToSize(String(v1), 52);
-    const w2 = doc.splitTextToSize(String(v2), rightX - col2ValX);
+    const w1 = doc.splitTextToSize(String(v1), 54);
     doc.text(w1, col1ValX, y);
+
     doc.setFont('helvetica', 'normal');
+    const w2 = doc.splitTextToSize(String(v2), rightX - col2ValX - 1);
     doc.text(w2, col2ValX, y);
-    y += Math.max(5.2, Math.max(w1.length, w2.length) * 4.4 + 0.8);
+    y += Math.max(4.6, Math.max(w1.length, w2.length) * 4.1 + 0.6);
   }
 
-  y += 1.2;
+  y += 1.0;
 
   // Thick solid divider line beneath Patient Information (matching uploaded report photo)
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.65);
   doc.line(marginX, y, rightX, y);
-  y += 6.5;
+  y += 5.8;
 
   // =========================================================================
   // 3. BOLD UPPERCASE TEST / PROCEDURE TITLE
   // =========================================================================
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.2);
+  doc.setFontSize(9.8);
   doc.setTextColor(0, 0, 0);
-  const titleLines = doc.splitTextToSize(procedureTitle, contentW);
+  const titleLines = doc.splitTextToSize(procedureTitle, contentW - 1);
   doc.text(titleLines, marginX, y);
-  y += titleLines.length * 4.8 + 4;
+  y += titleLines.length * 4.5 + 3.2;
 
-  // Helper to render structured rich-text blocks with automatic page-break support
+  // Safe single-line drawer that guarantees exact font, size, color, and A4 right-margin fit across page breaks
+  const drawBodyLine = (text, x, { bold = false, fontSize = bodyFontSize } = {}) => {
+    ensureSpace(bodyLineStep + 1);
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(fontSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text(String(text || ''), x, y);
+  };
+
+  // Helper to render structured rich-text blocks with strict A4 width wrapping & automatic page-break support
   const renderRichBlocks = (rawHtml, { indentX = marginX + 3, defaultBold = false } = {}) => {
     const blocks = htmlToPdfBlocks(rawHtml);
     if (blocks.length === 0) return;
 
-    const maxW = rightX - indentX;
-    doc.setFontSize(9.4);
+    const maxW = Math.max(40, rightX - indentX - 1.5);
 
     for (const blk of blocks) {
       if (blk.type === 'spacer') {
-        y += 2.6;
+        y += 2.0;
         continue;
       }
       if (blk.type === 'hr') {
-        ensureSpace(5);
+        ensureSpace(4.5);
         doc.setDrawColor(148, 163, 184);
         doc.setLineWidth(0.25);
         doc.line(indentX, y, rightX, y);
-        y += 4;
+        y += 3.5;
         continue;
       }
 
       if (blk.type === 'heading') {
-        ensureSpace(7);
-        y += 1.5;
+        y += 1.2;
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.8);
-        doc.setTextColor(0, 0, 0);
-        const hLines = doc.splitTextToSize(blk.fullText || blk.text, maxW);
-        doc.text(hLines, indentX, y);
-        y += hLines.length * 4.6 + 1.5;
         doc.setFontSize(9.4);
+        doc.setTextColor(0, 0, 0);
+        const hLines = doc.splitTextToSize(String(blk.fullText || blk.text || ''), maxW);
+        for (let i = 0; i < hLines.length; i += 1) {
+          if (i > 0) y += 4.3;
+          drawBodyLine(hLines[i], indentX, { bold: true, fontSize: 9.4 });
+        }
+        y += 4.8;
         continue;
       }
 
       const prefix = blk.type === 'bullet' ? '- ' : blk.type === 'numbered' ? blk.prefix || '' : '';
       const lineStartX = blk.type === 'bullet' || blk.type === 'numbered' ? indentX + 1.5 : indentX;
-      const lineMaxW = rightX - lineStartX;
+      const lineMaxW = Math.max(40, rightX - lineStartX - 1.5);
 
       if (blk.leadBold) {
-        const combined = `${prefix}${blk.leadBold}${blk.text || ''}`;
-        const wrapped = doc.splitTextToSize(combined, lineMaxW);
-        ensureSpace(wrapped.length * 4.5 + 2);
-
-        // Render first line with bold lead-in, remaining lines normal
-        const firstLine = wrapped[0] || '';
         const leadWithPrefix = `${prefix}${blk.leadBold}`;
-        if (firstLine.startsWith(leadWithPrefix)) {
+        const restText = String(blk.text || '').trim();
+
+        // Measure bold lead-in accurately BEFORE wrapping the remaining normal text
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(bodyFontSize);
+        const leadW = doc.getTextWidth(leadWithPrefix);
+
+        if (leadW < lineMaxW * 0.75 && restText) {
+          // Wrap the rest text against remaining width for line 1, then full width for lines 2..N
+          const restFirstWidth = Math.max(20, lineMaxW - leadW - 1);
+          doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
+          doc.setFontSize(bodyFontSize);
+          const words = restText.split(/\s+/);
+          let line1Rest = '';
+          let splitIdx = 0;
+          for (let w = 0; w < words.length; w += 1) {
+            const cand = line1Rest ? `${line1Rest} ${words[w]}` : ` ${words[w]}`;
+            if (doc.getTextWidth(cand) <= restFirstWidth) {
+              line1Rest = cand;
+              splitIdx = w + 1;
+            } else {
+              break;
+            }
+          }
+
+          ensureSpace(bodyLineStep + 1);
           doc.setFont('helvetica', 'bold');
+          doc.setFontSize(bodyFontSize);
           doc.setTextColor(0, 0, 0);
           doc.text(leadWithPrefix, lineStartX, y);
-          const leadW = doc.getTextWidth(leadWithPrefix);
-          doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
-          doc.text(firstLine.slice(leadWithPrefix.length), lineStartX + leadW, y);
-        } else {
-          doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
-          doc.setTextColor(0, 0, 0);
-          doc.text(firstLine, lineStartX, y);
-        }
+          if (line1Rest) {
+            doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
+            doc.setFontSize(bodyFontSize);
+            doc.text(line1Rest, lineStartX + leadW, y);
+          }
 
-        if (wrapped.length > 1) {
-          doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
-          for (let i = 1; i < wrapped.length; i += 1) {
-            y += 4.5;
-            ensureSpace(5);
-            doc.text(wrapped[i], lineStartX, y);
+          const remainingText = words.slice(splitIdx).join(' ');
+          if (remainingText) {
+            doc.setFont('helvetica', defaultBold ? 'bold' : 'normal');
+            doc.setFontSize(bodyFontSize);
+            const tailLines = doc.splitTextToSize(remainingText, lineMaxW);
+            for (let i = 0; i < tailLines.length; i += 1) {
+              y += bodyLineStep;
+              drawBodyLine(tailLines[i], lineStartX, { bold: defaultBold });
+            }
           }
+          y += bodyLineStep + bodyParaGap;
+        } else {
+          // Long bold lead-in: wrap cleanly with bold width
+          const combined = `${leadWithPrefix}${restText ? ` ${restText}` : ''}`;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(bodyFontSize);
+          const wrapped = doc.splitTextToSize(combined, lineMaxW);
+          for (let i = 0; i < wrapped.length; i += 1) {
+            if (i > 0) y += bodyLineStep;
+            drawBodyLine(wrapped[i], lineStartX, { bold: i === 0 || defaultBold });
+          }
+          y += bodyLineStep + bodyParaGap;
         }
-        y += 5.2;
       } else {
+        const isBold = Boolean(blk.bold || defaultBold);
         const full = `${prefix}${blk.text || ''}`;
+        // CRITICAL: set EXACT font weight & size BEFORE splitTextToSize so bold text NEVER overflows A4 right margin!
+        doc.setFont('helvetica', isBold ? 'bold' : 'normal');
+        doc.setFontSize(bodyFontSize);
         const wrapped = doc.splitTextToSize(full, lineMaxW);
-        ensureSpace(wrapped.length * 4.5 + 2);
-        doc.setFont('helvetica', blk.bold || defaultBold ? 'bold' : 'normal');
-        doc.setTextColor(0, 0, 0);
         for (let i = 0; i < wrapped.length; i += 1) {
-          if (i > 0) {
-            y += 4.5;
-            ensureSpace(5);
-          }
-          doc.text(wrapped[i], lineStartX, y);
+          if (i > 0) y += bodyLineStep;
+          drawBodyLine(wrapped[i], lineStartX, { bold: isBold });
         }
-        y += 5.2;
+        y += bodyLineStep + bodyParaGap;
       }
     }
   };
@@ -353,72 +401,73 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     ? report.clinical_indication
     : report.clinical_history || '';
   if (stripHtmlToText(historyContent)) {
-    ensureSpace(12);
+    ensureSpace(11);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.2);
+    doc.setFontSize(9.8);
     doc.setTextColor(0, 0, 0);
     doc.text('History:', marginX, y);
-    y += 5.2;
+    y += 4.8;
     renderRichBlocks(historyContent, { indentX: marginX + 3 });
-    y += 3;
+    y += 2.0;
   }
 
   // =========================================================================
   // 5. RESULT SECTION (Technique + Findings)
   // =========================================================================
-  ensureSpace(16);
+  ensureSpace(14);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.2);
+  doc.setFontSize(9.8);
   doc.setTextColor(0, 0, 0);
   doc.text(`Result (${reportTimestamp}):`, marginX, y);
-  y += 5.5;
+  y += 5.0;
 
   if (stripHtmlToText(report.technique)) {
     const techPlain = stripHtmlToText(report.technique).replace(/^technique\s*:\s*/i, '');
-    const techLines = doc.splitTextToSize(`Technique: ${techPlain}`, contentW - 3);
-    ensureSpace(techLines.length * 4.6 + 3);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.4);
-    doc.setTextColor(0, 0, 0);
-    doc.text(techLines, marginX + 3, y);
-    y += techLines.length * 4.6 + 1.5;
+    doc.setFontSize(bodyFontSize);
+    const techLines = doc.splitTextToSize(`Technique: ${techPlain}`, contentW - 4.5);
+    for (let i = 0; i < techLines.length; i += 1) {
+      if (i > 0) y += bodyLineStep;
+      drawBodyLine(techLines[i], marginX + 3, { bold: false });
+    }
+    y += bodyLineStep + 1.2;
   }
 
   if (stripHtmlToText(report.findings)) {
-    ensureSpace(10);
+    ensureSpace(9);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.4);
+    doc.setFontSize(bodyFontSize);
     doc.setTextColor(0, 0, 0);
     doc.text('Findings:', marginX + 3, y);
-    y += 6;
+    y += 5.0;
     renderRichBlocks(report.findings, { indentX: marginX + 3 });
-    y += 3.5;
+    y += 2.2;
   }
 
   // =========================================================================
   // 6. IMPRESSION SECTION
   // =========================================================================
   if (stripHtmlToText(report.impression)) {
-    ensureSpace(14);
+    ensureSpace(12);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.2);
+    doc.setFontSize(9.8);
     doc.setTextColor(0, 0, 0);
     doc.text(`Impression (${reportTimestamp}):`, marginX, y);
-    y += 5.5;
+    y += 5.0;
     renderRichBlocks(report.impression, { indentX: marginX + 3, defaultBold: false });
-    y += 3;
+    y += 2.0;
   }
 
   // =========================================================================
   // 7. RECOMMENDATIONS SECTION (When present)
   // =========================================================================
   if (stripHtmlToText(report.recommendations)) {
-    ensureSpace(14);
+    ensureSpace(12);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.2);
+    doc.setFontSize(9.8);
     doc.setTextColor(0, 0, 0);
     doc.text('Recommendations:', marginX, y);
-    y += 5.5;
+    y += 5.0;
     renderRichBlocks(report.recommendations, { indentX: marginX + 3 });
   }
 

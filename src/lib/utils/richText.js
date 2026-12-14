@@ -233,8 +233,8 @@ export function htmlToPdfBlocks(value = '') {
       content = content.slice(m[0].length);
     }
 
-    // Detect if entire line is wrapped in <strong> or <b>
-    const isWholeBold = /^<(strong|b)[^>]*>[\s\S]*<\/\1>$/i.test(content.trim());
+    // Detect if entire line is wrapped in a single <strong> or <b> (not two separate bold spans)
+    const isWholeBold = /^<(strong|b)[^>]*>(?:(?!<\/\1>)[\s\S])*<\/\1>$/i.test(content.trim());
     // Extract optional bold lead-in like "<strong>Lung parenchyma:</strong> Normal..."
     const leadBoldMatch = !isWholeBold
       ? content.trim().match(/^<(strong|b)[^>]*>([\s\S]*?)<\/\1>([\s\S]*)$/i)
