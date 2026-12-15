@@ -52,6 +52,8 @@ import PreviewIcon from '@mui/icons-material/Preview';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import PrintIcon from '@mui/icons-material/Print';
+import NotesIcon from '@mui/icons-material/Notes';
+import FormatColorTextIcon from '@mui/icons-material/FormatColorText';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 import { useBranding } from '@/context/BrandingContext';
@@ -91,7 +93,7 @@ import {
   openRadiologyReportPdfTab,
   printRadiologyReportPdf,
 } from '@/lib/pdf/radiologyReportPdf';
-import { CT_FINDINGS_TEMPLATES, stripHtmlToText } from '@/lib/utils/richText';
+import { CT_FINDINGS_TEMPLATES, htmlToPlainText, stripHtmlToText } from '@/lib/utils/richText';
 import { downloadStudyAsClientZip } from '@/lib/dicom/clientZipDownloader';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
@@ -1626,7 +1628,36 @@ export function ReportEditorPage() {
   const [saving, setSaving] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [editorMode, setEditorMode] = useState('rich');
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('rahat_report_editor_mode');
+      if (saved === 'plain' || saved === 'rich') setEditorMode(saved);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const handleEditorModeChange = useCallback((nextMode) => {
+    const normalized = nextMode === 'plain' ? 'plain' : 'rich';
+    setEditorMode(normalized);
+    try {
+      window.localStorage.setItem('rahat_report_editor_mode', normalized);
+    } catch {
+      // Ignore storage access errors
+    }
+    if (normalized === 'plain') {
+      setForm((prev) => ({
+        clinical_indication: htmlToPlainText(prev.clinical_indication),
+        technique: htmlToPlainText(prev.technique),
+        findings: htmlToPlainText(prev.findings),
+        impression: htmlToPlainText(prev.impression),
+        recommendations: htmlToPlainText(prev.recommendations),
+      }));
+    }
+  }, []);
 
   // Custom Saved Templates + Side-by-Side Split CT Viewer
   const [customTemplates, setCustomTemplates] = useState([]);
@@ -1706,14 +1737,16 @@ export function ReportEditorPage() {
   }, [showSplitViewer, selectedOrder?.study_db_id]);
 
   const applyCustomTemplate = (tpl) => {
+    const formatVal = (val) => (editorMode === 'plain' ? htmlToPlainText(val) : val);
     setForm((prev) => ({
       ...prev,
-      technique: tpl.technique && stripHtmlToText(tpl.technique) ? tpl.technique : prev.technique,
-      findings: tpl.findings_html || prev.findings,
-      impression: tpl.impression_html && stripHtmlToText(tpl.impression_html) ? tpl.impression_html : prev.impression,
+      technique: tpl.technique && stripHtmlToText(tpl.technique) ? formatVal(tpl.technique) : prev.technique,
+      findings: tpl.findings_html ? formatVal(tpl.findings_html) : prev.findings,
+      impression:
+        tpl.impression_html && stripHtmlToText(tpl.impression_html) ? formatVal(tpl.impression_html) : prev.impression,
       recommendations:
         tpl.recommendations_html && stripHtmlToText(tpl.recommendations_html)
-          ? tpl.recommendations_html
+          ? formatVal(tpl.recommendations_html)
           : prev.recommendations,
     }));
     setSnackbar({ open: true, message: `Applied custom template "${tpl.title}".`, severity: 'info' });
@@ -1790,7 +1823,44 @@ export function ReportEditorPage() {
         title="Radiology Report Editor"
         subtitle="Author draft findings with Voice Dictation & Custom CT Templates, or inspect scans side-by-side"
         actions={
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+            <Box
+              sx={{
+                display: 'inline-flex',
+                border: '1px solid #0b5574',
+                bgcolor: '#ffffff',
+              }}
+            >
+              <Button
+                size="small"
+                variant={editorMode === 'rich' ? 'contained' : 'text'}
+                startIcon={<FormatColorTextIcon sx={{ fontSize: 16 }} />}
+                onClick={() => handleEditorModeChange('rich')}
+                sx={{
+                  borderRadius: 0,
+                  fontWeight: 700,
+                  px: 1.25,
+                  color: editorMode === 'rich' ? '#ffffff' : '#0b5574',
+                }}
+              >
+                Rich Text
+              </Button>
+              <Button
+                size="small"
+                variant={editorMode === 'plain' ? 'contained' : 'text'}
+                startIcon={<NotesIcon sx={{ fontSize: 16 }} />}
+                onClick={() => handleEditorModeChange('plain')}
+                sx={{
+                  borderRadius: 0,
+                  fontWeight: 700,
+                  px: 1.25,
+                  borderLeft: '1px solid #0b5574',
+                  color: editorMode === 'plain' ? '#ffffff' : '#0b5574',
+                }}
+              >
+                Plain Text
+              </Button>
+            </Box>
             <Button
               variant="contained"
               startIcon={<PreviewIcon />}
@@ -1905,6 +1975,8 @@ export function ReportEditorPage() {
                     minHeight={72}
                     label="Clinical Indication"
                     placeholder="Enter clinical history, symptoms, or reason for scan..."
+                    mode={editorMode}
+                    onModeChange={handleEditorModeChange}
                     value={form.clinical_indication}
                     onChange={(val) => setForm((prev) => ({ ...prev, clinical_indication: val }))}
                   />
@@ -1916,6 +1988,8 @@ export function ReportEditorPage() {
                     minHeight={72}
                     label="Imaging Technique (Hitachi CT)"
                     placeholder="Enter CT acquisition protocol, contrast details, and reconstructions..."
+                    mode={editorMode}
+                    onModeChange={handleEditorModeChange}
                     value={form.technique}
                     onChange={(val) => setForm((prev) => ({ ...prev, technique: val }))}
                   />
@@ -1926,7 +2000,7 @@ export function ReportEditorPage() {
                     required
                     minHeight={splitActive ? 190 : 230}
                     label="Radiological Findings"
-                    helperText="Click Voice Dictate to speak findings, or insert a Saved/Standard CT Template"
+                    helperText="Switch between Rich Text or Plain Text anytime · Voice Dictate & CT Templates supported in both modes"
                     placeholder="Document detailed anatomical findings, measurements, and observations..."
                     templates={CT_FINDINGS_TEMPLATES}
                     customTemplates={customTemplates}
@@ -1935,6 +2009,8 @@ export function ReportEditorPage() {
                       setTemplateSeedDraft(null);
                       setTemplatesDialogOpen(true);
                     }}
+                    mode={editorMode}
+                    onModeChange={handleEditorModeChange}
                     value={form.findings}
                     onChange={(val) => setForm((prev) => ({ ...prev, findings: val }))}
                   />
@@ -1947,6 +2023,8 @@ export function ReportEditorPage() {
                     label="Impression / Conclusion"
                     helperText="Summarize key diagnostic conclusions clearly (Voice Dictation enabled)"
                     placeholder="Enter numbered or bulleted final diagnostic impression..."
+                    mode={editorMode}
+                    onModeChange={handleEditorModeChange}
                     value={form.impression}
                     onChange={(val) => setForm((prev) => ({ ...prev, impression: val }))}
                   />
@@ -1958,6 +2036,8 @@ export function ReportEditorPage() {
                     minHeight={85}
                     label="Recommendations"
                     placeholder="Optional follow-up imaging, clinical correlation, or specialist referral notes..."
+                    mode={editorMode}
+                    onModeChange={handleEditorModeChange}
                     value={form.recommendations}
                     onChange={(val) => setForm((prev) => ({ ...prev, recommendations: val }))}
                   />

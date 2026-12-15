@@ -38,7 +38,8 @@ import SuperscriptIcon from '@mui/icons-material/Superscript';
 import MicIcon from '@mui/icons-material/Mic';
 import MicOffIcon from '@mui/icons-material/MicOff';
 import TuneIcon from '@mui/icons-material/Tune';
-import { sanitizeRichHtml, stripHtmlToText, toEditorHtml } from '@/lib/utils/richText';
+import NotesIcon from '@mui/icons-material/Notes';
+import { htmlToPlainText, isRichHtml, sanitizeRichHtml, stripHtmlToText, toEditorHtml } from '@/lib/utils/richText';
 
 /**
  * Translates spoken clinical dictation phrases into clean punctuation/line breaks.
@@ -134,11 +135,16 @@ export default function RichTextEditor({
   onManageTemplates = null,
   enableVoice = true,
   helperText = '',
+  mode = undefined,
+  onModeChange = null,
+  allowPlainText = true,
 }) {
   const editorRef = useRef(null);
+  const textareaRef = useRef(null);
   const lastEmittedRef = useRef(null);
   const recognitionRef = useRef(null);
   const keepListeningRef = useRef(false);
+  const [internalMode, setInternalMode] = useState('rich');
   const [focused, setFocused] = useState(false);
   const [activeFormats, setActiveFormats] = useState({});
   const [colorAnchor, setColorAnchor] = useState(null);
@@ -148,6 +154,35 @@ export default function RichTextEditor({
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
+
+  const effectiveMode = allowPlainText ? (mode ?? internalMode) : 'rich';
+  const isPlainMode = effectiveMode === 'plain';
+  const plainDisplayValue = useMemo(
+    () => (isRichHtml(value) ? htmlToPlainText(value) : String(value ?? '')),
+    [value]
+  );
+
+  const handleModeSwitch = useCallback(
+    (nextMode) => {
+      if (disabled || nextMode === effectiveMode) return;
+      if (nextMode === 'plain') {
+        const plain = htmlToPlainText(value);
+        if (onChange && plain !== value) {
+          lastEmittedRef.current = plain;
+          onChange(plain);
+        }
+      } else {
+        // Force rich editor DOM to re-hydrate from value on mount
+        lastEmittedRef.current = null;
+      }
+      if (onModeChange) {
+        onModeChange(nextMode);
+      } else {
+        setInternalMode(nextMode);
+      }
+    },
+    [disabled, effectiveMode, onChange, onModeChange, value]
+  );
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -176,18 +211,22 @@ export default function RichTextEditor({
     }
   }, [disabled, isListening]);
 
-  // Sync external value changes (switching patient order, loading saved report) without jumping caret while typing
+  // Sync external value changes (switching patient order, loading saved report, or switching Plain -> Rich) without jumping caret while typing
   useEffect(() => {
+    if (isPlainMode) {
+      lastEmittedRef.current = null;
+      return;
+    }
     const el = editorRef.current;
     if (!el) return;
-    if (value === lastEmittedRef.current) return;
+    if (value === lastEmittedRef.current && el.innerHTML !== '') return;
 
     const nextHtml = toEditorHtml(value);
     if (el.innerHTML !== nextHtml) {
       el.innerHTML = nextHtml;
     }
     lastEmittedRef.current = value;
-  }, [value]);
+  }, [value, isPlainMode]);
 
   const refreshActiveFormats = useCallback(() => {
     if (disabled || typeof document === 'undefined') return;
@@ -267,10 +306,38 @@ export default function RichTextEditor({
 
   const insertDictatedChunk = useCallback(
     (rawTranscript) => {
-      const el = editorRef.current;
-      if (!el) return;
       const { text, htmlBreak } = formatClinicalSpeech(rawTranscript);
       if (!text && !htmlBreak) return;
+
+      if (isPlainMode) {
+        const ta = textareaRef.current;
+        const current = ta ? ta.value : plainDisplayValue;
+        const start = ta && typeof ta.selectionStart === 'number' ? ta.selectionStart : current.length;
+        const end = ta && typeof ta.selectionEnd === 'number' ? ta.selectionEnd : current.length;
+        const before = current.slice(0, start);
+        const after = current.slice(end);
+        let insertStr = '';
+        if (htmlBreak) {
+          insertStr = htmlBreak.includes('</p>') ? '\n\n' : '\n';
+        } else {
+          const needsLeadSpace = before.length > 0 && !/[\s\n]$/.test(before) && !/^[.,:;?)]/.test(text);
+          insertStr = `${needsLeadSpace ? ' ' : ''}${text}`;
+        }
+        const nextVal = `${before}${insertStr}${after}`;
+        lastEmittedRef.current = nextVal;
+        onChange?.(nextVal);
+        if (ta) {
+          requestAnimationFrame(() => {
+            ta.focus();
+            const pos = start + insertStr.length;
+            ta.setSelectionRange(pos, pos);
+          });
+        }
+        return;
+      }
+
+      const el = editorRef.current;
+      if (!el) return;
 
       el.focus();
       const sel = window.getSelection();
@@ -298,7 +365,7 @@ export default function RichTextEditor({
       emitChange();
       refreshActiveFormats();
     },
-    [emitChange, refreshActiveFormats]
+    [emitChange, isPlainMode, onChange, plainDisplayValue, refreshActiveFormats]
   );
 
   const toggleVoiceDictation = useCallback(() => {
@@ -376,13 +443,17 @@ export default function RichTextEditor({
 
       recognitionRef.current = rec;
       keepListeningRef.current = true;
-      editorRef.current?.focus();
+      if (isPlainMode) {
+        textareaRef.current?.focus();
+      } else {
+        editorRef.current?.focus();
+      }
       rec.start();
     } catch (err) {
       setVoiceError(err.message || 'Unable to start microphone dictation.');
       setIsListening(false);
     }
-  }, [disabled, insertDictatedChunk, isListening]);
+  }, [disabled, insertDictatedChunk, isListening, isPlainMode]);
 
   const handleInsertTemplate = (tpl) => {
     setTemplateAnchor(null);
@@ -393,6 +464,15 @@ export default function RichTextEditor({
     }
     const html = tpl?.html || tpl?.findings_html || '';
     if (!html) return;
+    if (isPlainMode) {
+      const tplPlain = htmlToPlainText(html);
+      const current = plainDisplayValue.trim();
+      const nextVal = current ? `${current}\n\n${tplPlain}` : tplPlain;
+      lastEmittedRef.current = nextVal;
+      onChange?.(nextVal);
+      textareaRef.current?.focus();
+      return;
+    }
     const el = editorRef.current;
     if (!el) return;
     const existingPlain = stripHtmlToText(el.innerHTML);
@@ -464,7 +544,7 @@ export default function RichTextEditor({
             }}
           >
             {/* Block Style (Paragraph / Headings) */}
-            {!compact && (
+            {!isPlainMode && !compact && (
               <>
                 <Tooltip title="Paragraph / Heading Style" arrow enterDelay={350}>
                   <Button
@@ -512,108 +592,119 @@ export default function RichTextEditor({
               </>
             )}
 
-            {/* Inline Styles */}
-            <ToolbarButton title="Bold (Ctrl+B)" active={activeFormats.bold} onClick={() => execCmd('bold')}>
-              <FormatBoldIcon sx={{ fontSize: 18 }} />
-            </ToolbarButton>
-            <ToolbarButton title="Italic (Ctrl+I)" active={activeFormats.italic} onClick={() => execCmd('italic')}>
-              <FormatItalicIcon sx={{ fontSize: 18 }} />
-            </ToolbarButton>
-            <ToolbarButton title="Underline (Ctrl+U)" active={activeFormats.underline} onClick={() => execCmd('underline')}>
-              <FormatUnderlinedIcon sx={{ fontSize: 18 }} />
-            </ToolbarButton>
-            {!compact && (
+            {/* Inline Styles, Lists, Alignment, Colors, Undo/Redo (Rich Text Mode Only) */}
+            {!isPlainMode ? (
               <>
-                <ToolbarButton title="Strikethrough" active={activeFormats.strikeThrough} onClick={() => execCmd('strikeThrough')}>
-                  <StrikethroughSIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Bold (Ctrl+B)" active={activeFormats.bold} onClick={() => execCmd('bold')}>
+                  <FormatBoldIcon sx={{ fontSize: 18 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Superscript (e.g., cm³)" active={activeFormats.superscript} onClick={() => execCmd('superscript')}>
-                  <SuperscriptIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Italic (Ctrl+I)" active={activeFormats.italic} onClick={() => execCmd('italic')}>
+                  <FormatItalicIcon sx={{ fontSize: 18 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Subscript" active={activeFormats.subscript} onClick={() => execCmd('subscript')}>
-                  <SubscriptIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Underline (Ctrl+U)" active={activeFormats.underline} onClick={() => execCmd('underline')}>
+                  <FormatUnderlinedIcon sx={{ fontSize: 18 }} />
                 </ToolbarButton>
-              </>
-            )}
+                {!compact && (
+                  <>
+                    <ToolbarButton title="Strikethrough" active={activeFormats.strikeThrough} onClick={() => execCmd('strikeThrough')}>
+                      <StrikethroughSIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Superscript (e.g., cm³)" active={activeFormats.superscript} onClick={() => execCmd('superscript')}>
+                      <SuperscriptIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Subscript" active={activeFormats.subscript} onClick={() => execCmd('subscript')}>
+                      <SubscriptIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                  </>
+                )}
 
-            <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
-
-            {/* Lists */}
-            <ToolbarButton title="Bulleted List" active={activeFormats.insertUnorderedList} onClick={() => execCmd('insertUnorderedList')}>
-              <FormatListBulletedIcon sx={{ fontSize: 18 }} />
-            </ToolbarButton>
-            <ToolbarButton title="Numbered List" active={activeFormats.insertOrderedList} onClick={() => execCmd('insertOrderedList')}>
-              <FormatListNumberedIcon sx={{ fontSize: 18 }} />
-            </ToolbarButton>
-
-            {!compact && (
-              <>
                 <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
-                {/* Alignment */}
-                <ToolbarButton title="Align Left" active={activeFormats.justifyLeft} onClick={() => execCmd('justifyLeft')}>
-                  <FormatAlignLeftIcon sx={{ fontSize: 17 }} />
+
+                {/* Lists */}
+                <ToolbarButton title="Bulleted List" active={activeFormats.insertUnorderedList} onClick={() => execCmd('insertUnorderedList')}>
+                  <FormatListBulletedIcon sx={{ fontSize: 18 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Align Center" active={activeFormats.justifyCenter} onClick={() => execCmd('justifyCenter')}>
-                  <FormatAlignCenterIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Numbered List" active={activeFormats.insertOrderedList} onClick={() => execCmd('insertOrderedList')}>
+                  <FormatListNumberedIcon sx={{ fontSize: 18 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Align Right" active={activeFormats.justifyRight} onClick={() => execCmd('justifyRight')}>
-                  <FormatAlignRightIcon sx={{ fontSize: 17 }} />
+
+                {!compact && (
+                  <>
+                    <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
+                    {/* Alignment */}
+                    <ToolbarButton title="Align Left" active={activeFormats.justifyLeft} onClick={() => execCmd('justifyLeft')}>
+                      <FormatAlignLeftIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Align Center" active={activeFormats.justifyCenter} onClick={() => execCmd('justifyCenter')}>
+                      <FormatAlignCenterIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Align Right" active={activeFormats.justifyRight} onClick={() => execCmd('justifyRight')}>
+                      <FormatAlignRightIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Justify" active={activeFormats.justifyFull} onClick={() => execCmd('justifyFull')}>
+                      <FormatAlignJustifyIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Decrease Indent" onClick={() => execCmd('outdent')}>
+                      <FormatIndentDecreaseIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                    <ToolbarButton title="Increase Indent" onClick={() => execCmd('indent')}>
+                      <FormatIndentIncreaseIcon sx={{ fontSize: 17 }} />
+                    </ToolbarButton>
+                  </>
+                )}
+
+                <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
+
+                {/* Text Color */}
+                <ToolbarButton title="Text Color" onClick={(e) => setColorAnchor(e.currentTarget)}>
+                  <FormatColorTextIcon sx={{ fontSize: 17 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Justify" active={activeFormats.justifyFull} onClick={() => execCmd('justifyFull')}>
-                  <FormatAlignJustifyIcon sx={{ fontSize: 17 }} />
+                <Menu
+                  anchorEl={colorAnchor}
+                  open={Boolean(colorAnchor)}
+                  onClose={() => setColorAnchor(null)}
+                  PaperProps={{ sx: { borderRadius: 0 } }}
+                >
+                  {TEXT_COLORS.map((c) => (
+                    <MenuItem
+                      key={c.color}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setColorAnchor(null);
+                        execCmd('foreColor', c.color);
+                      }}
+                      sx={{ fontSize: '0.82rem', gap: 1.2 }}
+                    >
+                      <Box sx={{ width: 14, height: 14, bgcolor: c.color, border: '1px solid #cbd5e1' }} />
+                      {c.label}
+                    </MenuItem>
+                  ))}
+                </Menu>
+
+                {!compact && (
+                  <ToolbarButton title="Insert Horizontal Divider" onClick={() => execCmd('insertHorizontalRule')}>
+                    <HorizontalRuleIcon sx={{ fontSize: 17 }} />
+                  </ToolbarButton>
+                )}
+
+                <ToolbarButton title="Undo (Ctrl+Z)" onClick={() => execCmd('undo')}>
+                  <UndoIcon sx={{ fontSize: 17 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Decrease Indent" onClick={() => execCmd('outdent')}>
-                  <FormatIndentDecreaseIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Redo (Ctrl+Y)" onClick={() => execCmd('redo')}>
+                  <RedoIcon sx={{ fontSize: 17 }} />
                 </ToolbarButton>
-                <ToolbarButton title="Increase Indent" onClick={() => execCmd('indent')}>
-                  <FormatIndentIncreaseIcon sx={{ fontSize: 17 }} />
+                <ToolbarButton title="Clear Formatting" onClick={() => execCmd('removeFormat')}>
+                  <FormatClearIcon sx={{ fontSize: 17 }} />
                 </ToolbarButton>
               </>
+            ) : (
+              <Stack direction="row" alignItems="center" spacing={0.75} sx={{ px: 0.5 }}>
+                <NotesIcon sx={{ fontSize: 16, color: '#0b5574' }} />
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#0b5574', fontSize: '0.75rem' }}>
+                  Plain Text Mode
+                </Typography>
+              </Stack>
             )}
-
-            <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />
-
-            {/* Text Color */}
-            <ToolbarButton title="Text Color" onClick={(e) => setColorAnchor(e.currentTarget)}>
-              <FormatColorTextIcon sx={{ fontSize: 17 }} />
-            </ToolbarButton>
-            <Menu
-              anchorEl={colorAnchor}
-              open={Boolean(colorAnchor)}
-              onClose={() => setColorAnchor(null)}
-              PaperProps={{ sx: { borderRadius: 0 } }}
-            >
-              {TEXT_COLORS.map((c) => (
-                <MenuItem
-                  key={c.color}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setColorAnchor(null);
-                    execCmd('foreColor', c.color);
-                  }}
-                  sx={{ fontSize: '0.82rem', gap: 1.2 }}
-                >
-                  <Box sx={{ width: 14, height: 14, bgcolor: c.color, border: '1px solid #cbd5e1' }} />
-                  {c.label}
-                </MenuItem>
-              ))}
-            </Menu>
-
-            {!compact && (
-              <ToolbarButton title="Insert Horizontal Divider" onClick={() => execCmd('insertHorizontalRule')}>
-                <HorizontalRuleIcon sx={{ fontSize: 17 }} />
-              </ToolbarButton>
-            )}
-
-            <ToolbarButton title="Undo (Ctrl+Z)" onClick={() => execCmd('undo')}>
-              <UndoIcon sx={{ fontSize: 17 }} />
-            </ToolbarButton>
-            <ToolbarButton title="Redo (Ctrl+Y)" onClick={() => execCmd('redo')}>
-              <RedoIcon sx={{ fontSize: 17 }} />
-            </ToolbarButton>
-            <ToolbarButton title="Clear Formatting" onClick={() => execCmd('removeFormat')}>
-              <FormatClearIcon sx={{ fontSize: 17 }} />
-            </ToolbarButton>
 
             {/* Voice-to-Text Clinical Dictation */}
             {enableVoice && (
@@ -665,6 +756,57 @@ export default function RichTextEditor({
                     </Button>
                   </span>
                 </Tooltip>
+              </>
+            )}
+
+            {/* Rich Text / Plain Text Switcher */}
+            {allowPlainText && (
+              <>
+                <Box sx={{ flexGrow: hasTemplatesMenu ? 0 : 1 }} />
+                {!hasTemplatesMenu && <Divider orientation="vertical" flexItem sx={{ mx: 0.35, my: 0.4 }} />}
+                <Box sx={{ display: 'inline-flex', border: '1px solid #cbd5e1', bgcolor: '#ffffff' }}>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleModeSwitch('rich')}
+                    sx={{
+                      borderRadius: 0,
+                      minWidth: 'auto',
+                      px: 0.9,
+                      py: 0.25,
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      textTransform: 'none',
+                      bgcolor: !isPlainMode ? '#0b5574' : 'transparent',
+                      color: !isPlainMode ? '#ffffff' : '#475569',
+                      '&:hover': { bgcolor: !isPlainMode ? '#07364a' : 'rgba(15, 23, 42, 0.06)' },
+                    }}
+                  >
+                    Rich Text
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleModeSwitch('plain')}
+                    sx={{
+                      borderRadius: 0,
+                      minWidth: 'auto',
+                      px: 0.9,
+                      py: 0.25,
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      textTransform: 'none',
+                      borderLeft: '1px solid #cbd5e1',
+                      bgcolor: isPlainMode ? '#0b5574' : 'transparent',
+                      color: isPlainMode ? '#ffffff' : '#475569',
+                      '&:hover': { bgcolor: isPlainMode ? '#07364a' : 'rgba(15, 23, 42, 0.06)' },
+                    }}
+                  >
+                    Plain Text
+                  </Button>
+                </Box>
               </>
             )}
 
@@ -787,66 +929,102 @@ export default function RichTextEditor({
           </Box>
         )}
 
-        {/* Editable Rich Content Area */}
-        <Box sx={{ position: 'relative' }}>
-          {plainStats.isEmpty && !disabled && (
-            <Typography
-              variant="body2"
-              sx={{
-                position: 'absolute',
-                top: 12,
-                left: 14,
-                right: 14,
-                color: '#94a3b8',
-                pointerEvents: 'none',
-                userSelect: 'none',
+        {/* Editable Content Area (Rich Text OR Plain Text) */}
+        {isPlainMode ? (
+          <Box sx={{ position: 'relative' }}>
+            <Box
+              component="textarea"
+              ref={textareaRef}
+              disabled={disabled}
+              value={plainDisplayValue}
+              placeholder={placeholder}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                lastEmittedRef.current = nextVal;
+                onChange?.(nextVal);
               }}
-            >
-              {placeholder}
-            </Typography>
-          )}
-          <Box
-            ref={editorRef}
-            contentEditable={!disabled}
-            suppressContentEditableWarning
-            onInput={emitChange}
-            onPaste={handlePaste}
-            onFocus={() => {
-              setFocused(true);
-              refreshActiveFormats();
-            }}
-            onBlur={() => {
-              setFocused(false);
-              emitChange();
-            }}
-            onKeyUp={refreshActiveFormats}
-            onMouseUp={refreshActiveFormats}
-            sx={{
-              minHeight,
-              px: 1.75,
-              py: 1.4,
-              outline: 'none',
-              fontSize: '0.92rem',
-              lineHeight: 1.65,
-              color: disabled ? '#475569' : '#0f172a',
-              wordBreak: 'break-word',
-              cursor: disabled ? 'default' : 'text',
-              '& p': { margin: '0 0 0.5em 0' },
-              '& p:last-child': { marginBottom: 0 },
-              '& h3': { fontSize: '1.05rem', fontWeight: 700, color: '#07364a', margin: '0.4em 0 0.35em 0' },
-              '& h4': { fontSize: '0.95rem', fontWeight: 700, color: '#0b5574', margin: '0.35em 0 0.3em 0' },
-              '& ul, & ol': { margin: '0.35em 0 0.6em 0', paddingLeft: '1.5em' },
-              '& li': { marginBottom: '0.25em' },
-              '& hr': { border: 0, borderTop: '1px solid #cbd5e1', margin: '0.75em 0' },
-              '& blockquote': {
-                borderLeft: '3px solid #0b5574',
-                margin: '0.5em 0',
-                paddingLeft: '0.85em',
-                color: '#334155',
-              },
-            }}
-          />
-        </Box>
+              sx={{
+                display: 'block',
+                width: '100%',
+                minHeight,
+                px: 1.75,
+                py: 1.4,
+                border: 0,
+                outline: 'none',
+                resize: 'vertical',
+                fontFamily: 'inherit',
+                fontSize: '0.92rem',
+                lineHeight: 1.65,
+                color: disabled ? '#475569' : '#0f172a',
+                bgcolor: 'transparent',
+                boxSizing: 'border-box',
+                '&::placeholder': { color: '#94a3b8', opacity: 1 },
+              }}
+            />
+          </Box>
+        ) : (
+          <Box sx={{ position: 'relative' }}>
+            {plainStats.isEmpty && !disabled && (
+              <Typography
+                variant="body2"
+                sx={{
+                  position: 'absolute',
+                  top: 12,
+                  left: 14,
+                  right: 14,
+                  color: '#94a3b8',
+                  pointerEvents: 'none',
+                  userSelect: 'none',
+                }}
+              >
+                {placeholder}
+              </Typography>
+            )}
+            <Box
+              ref={editorRef}
+              contentEditable={!disabled}
+              suppressContentEditableWarning
+              onInput={emitChange}
+              onPaste={handlePaste}
+              onFocus={() => {
+                setFocused(true);
+                refreshActiveFormats();
+              }}
+              onBlur={() => {
+                setFocused(false);
+                emitChange();
+              }}
+              onKeyUp={refreshActiveFormats}
+              onMouseUp={refreshActiveFormats}
+              sx={{
+                minHeight,
+                px: 1.75,
+                py: 1.4,
+                outline: 'none',
+                fontSize: '0.92rem',
+                lineHeight: 1.65,
+                color: disabled ? '#475569' : '#0f172a',
+                wordBreak: 'break-word',
+                cursor: disabled ? 'default' : 'text',
+                '& p': { margin: '0 0 0.5em 0' },
+                '& p:last-child': { marginBottom: 0 },
+                '& h3': { fontSize: '1.05rem', fontWeight: 700, color: '#07364a', margin: '0.4em 0 0.35em 0' },
+                '& h4': { fontSize: '0.95rem', fontWeight: 700, color: '#0b5574', margin: '0.35em 0 0.3em 0' },
+                '& ul, & ol': { margin: '0.35em 0 0.6em 0', paddingLeft: '1.5em' },
+                '& li': { marginBottom: '0.25em' },
+                '& hr': { border: 0, borderTop: '1px solid #cbd5e1', margin: '0.75em 0' },
+                '& blockquote': {
+                  borderLeft: '3px solid #0b5574',
+                  margin: '0.5em 0',
+                  paddingLeft: '0.85em',
+                  color: '#334155',
+                },
+              }}
+            />
+          </Box>
+        )}
 
         {/* Subtle Footer Status Bar */}
         {!compact && (
@@ -862,7 +1040,11 @@ export default function RichTextEditor({
             }}
           >
             <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.72rem' }}>
-              {disabled ? 'Finalized (Read-Only)' : 'Rich Text Enabled · Ctrl+B Bold · Ctrl+I Italic · Ctrl+U Underline'}
+              {disabled
+                ? 'Finalized (Read-Only)'
+                : isPlainMode
+                  ? 'Plain Text Mode · Pure unformatted text (line breaks & bullet lines preserved in A4 PDF)'
+                  : 'Rich Text Enabled · Ctrl+B Bold · Ctrl+I Italic · Ctrl+U Underline'}
             </Typography>
             <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.72rem', fontWeight: 600 }}>
               {plainStats.words} {plainStats.words === 1 ? 'word' : 'words'} · {plainStats.chars} chars

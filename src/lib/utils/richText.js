@@ -67,6 +67,54 @@ export function stripHtmlToText(value = '') {
     .trim();
 }
 
+/**
+ * Converts rich HTML (or plain text) into clean, multi-line plain text
+ * preserving paragraphs, line breaks, bullet points, and numbered lists.
+ */
+export function htmlToPlainText(value = '') {
+  if (!value || typeof value !== 'string') return '';
+  const raw = String(value);
+  if (!raw.trim()) return '';
+
+  if (!isRichHtml(raw)) {
+    return decodeHtmlEntities(raw)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  const clean = sanitizeRichHtml(raw);
+  const text = clean
+    .replace(/<hr\s*\/?>/gi, '\n---\n')
+    .replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner) => {
+      let n = 0;
+      const listText = inner.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, liInner) => {
+        n += 1;
+        return `\n${n}. ${liInner.trim()}`;
+      });
+      return `\n${listText}\n`;
+    })
+    .replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner) => {
+      const listText = inner.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, liInner) => `\n- ${liInner.trim()}`);
+      return `\n${listText}\n`;
+    })
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, liInner) => `\n- ${liInner.trim()}`)
+    .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _lvl, inner) => `\n\n${inner.trim()}\n`)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|blockquote|tr)>/gi, '\n')
+    .replace(/<(p|div|blockquote|tr)[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '');
+
+  return decodeHtmlEntities(text)
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function sanitizeStyleValue(styleStr = '') {
   const safeParts = [];
   const declarations = String(styleStr).split(';');
