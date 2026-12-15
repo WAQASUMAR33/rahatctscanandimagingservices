@@ -721,7 +721,8 @@ namespace RahatRadiAntLauncher
         private void LaunchRadiAnt(string radiantExe, string folderPath)
         {
             string cleanFolder = folderPath.TrimEnd('\\', '/');
-            ProcessStartInfo psi = new ProcessStartInfo(radiantExe, "-cl -d \"" + cleanFolder + "\"");
+            // Open in a new RadiAnt window without closing previously opened studies (omit -cl)
+            ProcessStartInfo psi = new ProcessStartInfo(radiantExe, "-d \"" + cleanFolder + "\"");
             psi.UseShellExecute = false;
             Process.Start(psi);
         }
