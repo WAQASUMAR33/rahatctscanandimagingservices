@@ -20,6 +20,7 @@ import {
   IconButton,
   LinearProgress,
   MenuItem,
+  Skeleton,
   Snackbar,
   Stack,
   Switch,
@@ -54,6 +55,7 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import PrintIcon from '@mui/icons-material/Print';
 import NotesIcon from '@mui/icons-material/Notes';
 import FormatColorTextIcon from '@mui/icons-material/FormatColorText';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 import { useBranding } from '@/context/BrandingContext';
@@ -1184,6 +1186,8 @@ function StudyZipProgressBanner({ progress, error, success, onCancel, onDismiss 
 export function RadiologistQueuePage({ mode = 'queue' }) {
   const [orders, setOrders] = useState([]);
   const [archives, setArchives] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [priorityFilter, setPriorityFilter] = useState('All');
@@ -1192,20 +1196,36 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const radiant = useRadiantLauncher();
   const zipDownloader = useStudyZipDownloader();
 
-  useEffect(() => {
-    if (mode === 'downloads') {
-      api.get('/dicom/archives').then((res) => setArchives(res.data.archives || []));
-    } else {
-      const params = {};
-      if (mode === 'assigned') {
-        params.assignedToMe = 'true';
-        params.status = 'DICOM Done';
-        params.reportStatus = 'Pending';
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      if (mode === 'downloads') {
+        const res = await api.get('/dicom/archives');
+        setArchives(res.data.archives || []);
+      } else {
+        const params = {};
+        if (mode === 'assigned') {
+          params.assignedToMe = 'true';
+          params.status = 'DICOM Done';
+          params.reportStatus = 'Pending';
+        }
+        if (mode === 'ready' || mode === 'queue') {
+          params.status = 'Images Verified,Ready for Reporting,Scan Completed';
+        }
+        const res = await api.get('/patients/orders', { params });
+        setOrders(res.data.orders || []);
       }
-      if (mode === 'ready' || mode === 'queue') params.status = 'Images Verified,Ready for Reporting,Scan Completed';
-      api.get('/patients/orders', { params }).then((res) => setOrders(res.data.orders || []));
+    } catch (err) {
+      setLoadError(err?.response?.data?.message || 'Failed to load assigned patients.');
+    } finally {
+      setLoading(false);
     }
   }, [mode]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   if (mode === 'downloads') {
     const filteredArchives = filterPatientRecords(
@@ -1280,7 +1300,27 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
 
   return (
     <Box>
-      <PageHeader title={title} subtitle={subtitle} />
+      <PageHeader
+        title={title}
+        subtitle={subtitle}
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<RefreshIcon />}
+            disabled={loading}
+            onClick={loadData}
+            sx={{ borderRadius: 0 }}
+          >
+            {loading ? 'Loading...' : 'Refresh'}
+          </Button>
+        }
+      />
+      {loadError && (
+        <Alert severity="error" onClose={() => setLoadError('')} sx={{ mb: 2, borderRadius: 0 }}>
+          {loadError}
+        </Alert>
+      )}
       <RadiantLaunchBanner
         protocolUrl={radiant.radiantProtocolUrl}
         patientLabel={radiant.radiantPatientLabel}
@@ -1294,7 +1334,19 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
         onCancel={zipDownloader.cancelDownload}
         onDismiss={zipDownloader.dismissZip}
       />
-      <Card>
+      <Card sx={{ position: 'relative', overflow: 'hidden' }}>
+        {loading && (
+          <LinearProgress
+            sx={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 3,
+              borderRadius: 0,
+            }}
+          />
+        )}
         <CardContent>
           <PatientFilterBar
             search={search}
@@ -1333,70 +1385,100 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Imaging</TableCell><TableCell>Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {filteredOrders.map((o) => {
-                  const isDownloadingThis = Boolean(o.study_db_id) && zipDownloader.downloadingStudyId === o.study_db_id;
-                  const dlPct =
-                    isDownloadingThis && zipDownloader.zipProgress?.total > 0
-                      ? Math.min(
-                          100,
-                          Math.round(((zipDownloader.zipProgress.completed || 0) / zipDownloader.zipProgress.total) * 100)
-                        )
-                      : null;
-                  return (
-                    <TableRow key={`${o.id}-${o.study_db_id || 'none'}`} hover>
-                      <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
-                      <TableCell>
-                        <OrderedTestsList
-                          orderedTests={o.ordered_tests}
-                          fallbackTitle={o.test_title_snapshot}
-                          fallbackIds={o.test_id_snapshot}
-                        />
-                      </TableCell>
-                      <TableCell><StatusChip status={o.priority} /></TableCell>
-                      <TableCell>{o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}</TableCell>
-                      <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
-                      <TableCell align="right">
-                        <Stack direction="row" spacing={1} justifyContent="flex-end">
-                          {o.study_db_id && (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={<OpenInNewIcon />}
-                              disabled={radiant.launchingStudyId === o.study_db_id}
-                              onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
-                              sx={{ borderRadius: 0 }}
-                            >
-                              {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
-                            </Button>
-                          )}
-                          <Tooltip
-                            title={
-                              o.study_db_id
-                                ? 'Download full DICOM study as ZIP archive'
-                                : 'Awaiting CT scan images for this patient'
-                            }
-                          >
-                            <span>
-                              <Button
-                                size="small"
-                                variant="contained"
-                                startIcon={<DownloadIcon />}
-                                disabled={!o.study_db_id || Boolean(zipDownloader.downloadingStudyId)}
-                                onClick={() =>
-                                  zipDownloader.downloadStudyZip(o.study_db_id, `${o.patient_name} (${o.order_id})`)
+                {loading
+                  ? Array.from({ length: 6 }).map((_, idx) => (
+                      <TableRow key={`skeleton-${idx}`}>
+                        <TableCell>
+                          <Skeleton animation="wave" variant="text" width={190} height={20} />
+                          <Skeleton animation="wave" variant="text" width={135} height={14} />
+                        </TableCell>
+                        <TableCell>
+                          <Skeleton animation="wave" variant="text" width={210} height={20} />
+                          <Skeleton animation="wave" variant="text" width={85} height={14} />
+                        </TableCell>
+                        <TableCell>
+                          <Skeleton animation="wave" variant="rectangular" width={68} height={22} sx={{ borderRadius: 0 }} />
+                        </TableCell>
+                        <TableCell>
+                          <Skeleton animation="wave" variant="rectangular" width={72} height={22} sx={{ borderRadius: 0 }} />
+                        </TableCell>
+                        <TableCell>
+                          <Skeleton animation="wave" variant="rectangular" width={88} height={22} sx={{ borderRadius: 0 }} />
+                        </TableCell>
+                        <TableCell align="right">
+                          <Stack direction="row" spacing={1} justifyContent="flex-end">
+                            <Skeleton animation="wave" variant="rectangular" width={126} height={30} sx={{ borderRadius: 0 }} />
+                            <Skeleton animation="wave" variant="rectangular" width={118} height={30} sx={{ borderRadius: 0 }} />
+                          </Stack>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  : filteredOrders.map((o) => {
+                      const isDownloadingThis = Boolean(o.study_db_id) && zipDownloader.downloadingStudyId === o.study_db_id;
+                      const dlPct =
+                        isDownloadingThis && zipDownloader.zipProgress?.total > 0
+                          ? Math.min(
+                              100,
+                              Math.round(((zipDownloader.zipProgress.completed || 0) / zipDownloader.zipProgress.total) * 100)
+                            )
+                          : null;
+                      return (
+                        <TableRow key={`${o.id}-${o.study_db_id || 'none'}`} hover>
+                          <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
+                          <TableCell>
+                            <OrderedTestsList
+                              orderedTests={o.ordered_tests}
+                              fallbackTitle={o.test_title_snapshot}
+                              fallbackIds={o.test_id_snapshot}
+                            />
+                          </TableCell>
+                          <TableCell><StatusChip status={o.priority} /></TableCell>
+                          <TableCell>{o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}</TableCell>
+                          <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
+                          <TableCell align="right">
+                            <Stack direction="row" spacing={1} justifyContent="flex-end">
+                              {o.study_db_id && (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<OpenInNewIcon />}
+                                  disabled={radiant.launchingStudyId === o.study_db_id}
+                                  onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
+                                  sx={{ borderRadius: 0 }}
+                                >
+                                  {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
+                                </Button>
+                              )}
+                              <Tooltip
+                                title={
+                                  o.study_db_id
+                                    ? 'Download full DICOM study as ZIP archive'
+                                    : 'Awaiting CT scan images for this patient'
                                 }
-                                sx={{ borderRadius: 0 }}
                               >
-                                {isDownloadingThis ? (dlPct !== null ? `ZIP ${dlPct}%` : 'Preparing...') : 'Download ZIP'}
-                              </Button>
-                            </span>
-                          </Tooltip>
-                        </Stack>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-                {filteredOrders.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies matching filter.</TableCell></TableRow>}
+                                <span>
+                                  <Button
+                                    size="small"
+                                    variant="contained"
+                                    startIcon={<DownloadIcon />}
+                                    disabled={!o.study_db_id || Boolean(zipDownloader.downloadingStudyId)}
+                                    onClick={() =>
+                                      zipDownloader.downloadStudyZip(o.study_db_id, `${o.patient_name} (${o.order_id})`)
+                                    }
+                                    sx={{ borderRadius: 0 }}
+                                  >
+                                    {isDownloadingThis ? (dlPct !== null ? `ZIP ${dlPct}%` : 'Preparing...') : 'Download ZIP'}
+                                  </Button>
+                                </span>
+                              </Tooltip>
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                {!loading && filteredOrders.length === 0 && (
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No studies matching filter.</TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
