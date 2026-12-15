@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -56,6 +56,8 @@ import PrintIcon from '@mui/icons-material/Print';
 import NotesIcon from '@mui/icons-material/Notes';
 import FormatColorTextIcon from '@mui/icons-material/FormatColorText';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import BoltIcon from '@mui/icons-material/Bolt';
+import CloudDoneIcon from '@mui/icons-material/CloudDone';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 import { useBranding } from '@/context/BrandingContext';
@@ -96,7 +98,7 @@ import {
   printRadiologyReportPdf,
 } from '@/lib/pdf/radiologyReportPdf';
 import { CT_FINDINGS_TEMPLATES, htmlToPlainText, stripHtmlToText } from '@/lib/utils/richText';
-import { downloadStudyAsClientZip } from '@/lib/dicom/clientZipDownloader';
+import { studyPrefetchManager } from '@/lib/dicom/studyPrefetchCache';
 import { formatBytes, formatDateTime } from '@/utils/format';
 
 const TEMPLATE_CATEGORIES = [
@@ -771,10 +773,19 @@ function useRadiantLauncher() {
 
   const openInRadiant = useCallback(async (studyId, patientLabel = '') => {
     if (!studyId) return;
-    setLaunchingStudyId(studyId);
     setRadiantError('');
-    setRadiantProtocolUrl('');
     setRadiantPatientLabel(patientLabel);
+
+    // Instant launch if signed RadiAnt protocol URL was already pre-warmed in background
+    const cachedUrl = studyPrefetchManager.getCachedRadiantLink(studyId);
+    if (cachedUrl) {
+      setRadiantProtocolUrl(cachedUrl);
+      window.location.assign(cachedUrl);
+      return;
+    }
+
+    setLaunchingStudyId(studyId);
+    setRadiantProtocolUrl('');
     try {
       const res = await api.post(`/dicom/studies/${studyId}/radiant-link`);
       const protocolUrl = res.data?.protocolUrl;
@@ -990,194 +1001,137 @@ export function RadiologistDashboardPage() {
   );
 }
 
-function useStudyZipDownloader() {
-  const [downloadingStudyId, setDownloadingStudyId] = useState(null);
-  const [zipProgress, setZipProgress] = useState(null);
-  const [zipError, setZipError] = useState('');
-  const [zipSuccess, setZipSuccess] = useState('');
-  const abortRef = useRef(null);
-
-  const downloadStudyZip = useCallback(async (studyId, patientLabel = '') => {
-    if (!studyId || abortRef.current) return;
-    setDownloadingStudyId(studyId);
-    setZipError('');
-    setZipSuccess('');
-    setZipProgress({
-      stage: 'fetching',
-      completed: 0,
-      total: 0,
-      bytes: 0,
-      totalBytes: 0,
-      label: patientLabel || `Study #${studyId}`,
-    });
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const res = await api.get(`/dicom/studies/${studyId}`, { timeout: 90000 });
-      if (controller.signal.aborted) return;
-
-      const study = res.data?.study || null;
-      const allFiles = res.data?.files || [];
-      if (study?.storage_status === 'Purged') {
-        setZipError('DICOM files for this study have been purged after the retention period.');
-        return;
-      }
-
-      const dcmFiles = allFiles.filter(
-        (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
-      );
-      const sourceFiles = dcmFiles.length > 0 ? dcmFiles : allFiles;
-      if (sourceFiles.length === 0) {
-        setZipError('No DICOM slices available to download for this study.');
-        return;
-      }
-
-      const rawPatient = patientLabel || study?.patient_name || study?.patient_name_dicom || `Study_${studyId}`;
-      const safePatient =
-        String(rawPatient)
-          .replace(/[^a-zA-Z0-9_-]+/g, '_')
-          .replace(/^_+|_+$/g, '')
-          .slice(0, 48) || 'CT_STUDY';
-      const zipFileName = `${safePatient}_DICOM.zip`;
-
-      const seenNames = new Map();
-      const items = sourceFiles.map((f, idx) => {
-        const serPrefix = f.series_number != null ? `S${String(f.series_number).padStart(2, '0')}_` : '';
-        const rawBase = (f.original_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(
-          /[^a-zA-Z0-9._-]/g,
-          '_'
-        );
-        const withExt =
-          /\.dcm$/i.test(rawBase) || (f.mime_type || '').startsWith('image/') ? rawBase : `${rawBase}.dcm`;
-        const base = `${serPrefix}${String(idx + 1).padStart(4, '0')}_${withExt}`;
-        const count = seenNames.get(base) || 0;
-        seenNames.set(base, count + 1);
-        const uniqueName = count > 0 ? base.replace(/(\.[^.]+)?$/, `_${count}$1`) : base;
-        const rawUrl = f.signed_url || getAuthFileUrl(`/dicom/files/${f.id}`);
-        const url = /^https?:\/\//i.test(rawUrl)
-          ? rawUrl
-          : typeof window !== 'undefined'
-            ? `${window.location.origin}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
-            : rawUrl;
-        return {
-          name: uniqueName,
-          size: Number(f.file_size || 0),
-          url,
-        };
-      });
-
-      setZipProgress({
-        stage: 'downloading',
-        completed: 0,
-        total: items.length,
-        bytes: 0,
-        totalBytes: items.reduce((s, it) => s + it.size, 0),
-        label: patientLabel || zipFileName,
-        fileName: zipFileName,
-      });
-
-      const out = await downloadStudyAsClientZip({
-        zipFileName,
-        items,
-        concurrency: 6,
-        signal: controller.signal,
-        onProgress: (p) =>
-          setZipProgress({
-            ...p,
-            stage: 'downloading',
-            label: patientLabel || zipFileName,
-            fileName: zipFileName,
-          }),
-      });
-
-      if (!out?.cancelled) {
-        if (out?.failed > 0) {
-          setZipError(
-            `Downloaded ${out.completed} of ${items.length} slices (${out.failed} slice(s) could not be fetched).`
-          );
-        } else {
-          setZipSuccess(
-            `Downloaded ${zipFileName} (${out.completed} DICOM slices · ${formatBytes(out.totalBytes)}).`
-          );
-        }
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError' && !controller.signal.aborted) {
-        setZipError(err?.response?.data?.message || err?.message || 'Failed to download DICOM study ZIP.');
-      }
-    } finally {
-      abortRef.current = null;
-      setDownloadingStudyId(null);
-      setZipProgress(null);
-    }
-  }, []);
-
-  const cancelDownload = useCallback(() => {
-    if (abortRef.current) {
-      abortRef.current.abort();
-    }
-  }, []);
-
-  const dismissZip = useCallback(() => {
-    setZipError('');
-    setZipSuccess('');
-  }, []);
-
-  return {
-    downloadingStudyId,
-    zipProgress,
-    zipError,
-    zipSuccess,
-    downloadStudyZip,
-    cancelDownload,
-    dismissZip,
-  };
-}
-
-function StudyZipProgressBanner({ progress, error, success, onCancel, onDismiss }) {
-  if (!progress && !error && !success) return null;
-  const pct =
-    progress && progress.total > 0
-      ? Math.min(100, Math.round(((progress.completed || 0) / progress.total) * 100))
-      : 0;
+function AutoParallelPrefetchPanel({
+  snapshot,
+  autoPrefetch,
+  onToggleAutoPrefetch,
+  assignedStudyIds = [],
+  onClearCache,
+  onCancelStudy,
+  onDismissNotification,
+}) {
+  const totalStudies = assignedStudyIds.length;
+  const activeStudies = Object.values(snapshot?.byStudyId || {}).filter(
+    (s) => s.status === 'fetching' || s.status === 'downloading'
+  );
+  const readyAssignedCount = assignedStudyIds.filter((id) => snapshot?.byStudyId?.[id]?.status === 'ready').length;
+  const totalCachedCount = snapshot?.readyCount || 0;
+  const queuedCount = snapshot?.queuedCount || 0;
+  const notif = snapshot?.notification;
 
   return (
     <Box sx={{ mb: 2 }}>
-      {error && (
-        <Alert severity="error" onClose={onDismiss} sx={{ borderRadius: 0 }}>
-          {error}
-        </Alert>
-      )}
-      {success && (
-        <Alert severity="success" onClose={onDismiss} sx={{ borderRadius: 0 }}>
-          {success}
-        </Alert>
-      )}
-      {progress && (
+      {notif && (
         <Alert
-          severity="info"
-          sx={{ borderRadius: 0, alignItems: 'center' }}
-          action={
-            <Button size="small" color="inherit" variant="outlined" onClick={onCancel} sx={{ borderRadius: 0 }}>
-              Cancel
-            </Button>
-          }
+          severity={notif.type === 'error' ? 'error' : notif.type === 'success' ? 'success' : 'info'}
+          onClose={onDismissNotification}
+          sx={{ mb: 1.5, borderRadius: 0 }}
         >
-          <Box sx={{ width: '100%', minWidth: { xs: 200, sm: 360 } }}>
-            <Typography variant="body2" fontWeight={700}>
-              {progress.stage === 'fetching'
-                ? `Preparing DICOM study — ${progress.label}...`
-                : `Downloading DICOM ZIP — ${progress.label} (${progress.completed}/${progress.total} slices · ${pct}% · ${formatBytes(progress.bytes || 0)})`}
-            </Typography>
-            <LinearProgress
-              variant={progress.stage === 'fetching' ? 'indeterminate' : 'determinate'}
-              value={pct}
-              sx={{ mt: 0.75, height: 6, borderRadius: 0 }}
-            />
-          </Box>
+          {notif.message}
         </Alert>
+      )}
+      {totalStudies > 0 && (
+        <Card sx={{ border: '1px solid #cbd5e1', bgcolor: '#f8fafc', boxShadow: 'none' }}>
+          <CardContent sx={{ py: 1.25, px: 2, '&:last-child': { pb: 1.25 } }}>
+            <Stack
+              direction={{ xs: 'column', md: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ xs: 'flex-start', md: 'center' }}
+              spacing={1.25}
+            >
+              <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
+                <FormControlLabel
+                  sx={{ m: 0 }}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={autoPrefetch}
+                      onChange={(e) => onToggleAutoPrefetch(e.target.checked)}
+                      color="primary"
+                    />
+                  }
+                  label={
+                    <Typography variant="body2" fontWeight={700} sx={{ color: '#07364a' }}>
+                      Auto Parallel Pre-Download
+                    </Typography>
+                  }
+                />
+                <Chip
+                  size="small"
+                  icon={<CloudDoneIcon sx={{ fontSize: 15 }} />}
+                  label={`${readyAssignedCount}/${totalStudies} Ready for Instant Open${snapshot?.totalCachedBytes ? ` (${formatBytes(snapshot.totalCachedBytes)})` : ''}`}
+                  color={readyAssignedCount > 0 ? 'success' : 'default'}
+                  variant={readyAssignedCount > 0 ? 'filled' : 'outlined'}
+                  sx={{ borderRadius: 0, fontWeight: 700, fontSize: '0.73rem' }}
+                />
+                {activeStudies.length > 0 && (
+                  <Chip
+                    size="small"
+                    icon={<BoltIcon sx={{ fontSize: 15 }} />}
+                    label={`Downloading ${activeStudies.length} in parallel${queuedCount > 0 ? ` · ${queuedCount} queued` : ''}`}
+                    color="info"
+                    variant="outlined"
+                    sx={{ borderRadius: 0, fontWeight: 700, fontSize: '0.73rem' }}
+                  />
+                )}
+              </Stack>
+
+              {totalCachedCount > 0 && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />}
+                  onClick={onClearCache}
+                  sx={{ borderRadius: 0, fontSize: '0.74rem', borderColor: '#cbd5e1', color: '#475569' }}
+                >
+                  Clear Local Cache
+                </Button>
+              )}
+            </Stack>
+
+            {activeStudies.length > 0 && (
+              <Grid container spacing={1.25} sx={{ mt: 1 }}>
+                {activeStudies.map((st) => {
+                  const pct =
+                    st.total > 0 ? Math.min(100, Math.round(((st.completed || 0) / st.total) * 100)) : 0;
+                  return (
+                    <Grid key={st.studyId} size={{ xs: 12, md: activeStudies.length > 1 ? 6 : 12 }}>
+                      <Box sx={{ p: 1, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Typography variant="caption" fontWeight={700} noWrap sx={{ color: '#0f172a' }}>
+                            {st.patientLabel}
+                            {st.willAutoSave ? ' · Auto-saving ZIP at 100%' : ''}
+                          </Typography>
+                          <Stack direction="row" spacing={1} alignItems="center" flexShrink={0}>
+                            <Typography variant="caption" sx={{ color: '#0b5574', fontWeight: 700 }}>
+                              {st.status === 'fetching'
+                                ? 'Preparing...'
+                                : `${st.completed}/${st.total} (${pct}%) · ${formatBytes(st.bytes || 0)}`}
+                            </Typography>
+                            <Button
+                              size="small"
+                              color="inherit"
+                              onClick={() => onCancelStudy(st.studyId)}
+                              sx={{ minWidth: 'auto', px: 0.75, py: 0, fontSize: '0.68rem', borderRadius: 0 }}
+                            >
+                              Stop
+                            </Button>
+                          </Stack>
+                        </Stack>
+                        <LinearProgress
+                          variant={st.status === 'fetching' ? 'indeterminate' : 'determinate'}
+                          value={pct}
+                          sx={{ mt: 0.6, height: 5, borderRadius: 0 }}
+                        />
+                      </Box>
+                    </Grid>
+                  );
+                })}
+              </Grid>
+            )}
+          </CardContent>
+        </Card>
       )}
     </Box>
   );
@@ -1193,8 +1147,21 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [autoPrefetch, setAutoPrefetch] = useState(true);
+  const [prefetchSnap, setPrefetchSnap] = useState(() => studyPrefetchManager.getSnapshot());
   const radiant = useRadiantLauncher();
-  const zipDownloader = useStudyZipDownloader();
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('rahat_auto_prefetch_dicom');
+      if (saved === 'false') setAutoPrefetch(false);
+    } catch {
+      // Ignore storage access errors
+    }
+    const unsub = studyPrefetchManager.subscribe((snap) => setPrefetchSnap(snap));
+    studyPrefetchManager.hydrateFromIndexedDb();
+    return unsub;
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -1226,6 +1193,34 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Automatically start parallel pre-downloading of linked DICOM studies as soon as the list loads
+  useEffect(() => {
+    if (mode === 'downloads' || loading) return;
+    const studyTargets = [];
+    const seen = new Set();
+    for (const o of orders) {
+      if (!o.study_db_id || seen.has(o.study_db_id)) continue;
+      seen.add(o.study_db_id);
+      studyTargets.push({
+        studyId: o.study_db_id,
+        patientLabel: `${o.patient_name} (${o.order_id})`,
+      });
+    }
+    studyPrefetchManager.syncAssignedStudies(studyTargets, { autoEnabled: autoPrefetch });
+  }, [orders, loading, mode, autoPrefetch]);
+
+  const handleToggleAutoPrefetch = useCallback((enabled) => {
+    setAutoPrefetch(enabled);
+    try {
+      window.localStorage.setItem('rahat_auto_prefetch_dicom', enabled ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+    if (!enabled) {
+      studyPrefetchManager.pauseBackgroundQueue();
+    }
+  }, []);
 
   if (mode === 'downloads') {
     const filteredArchives = filterPatientRecords(
@@ -1327,12 +1322,14 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
         error={radiant.radiantError}
         onDismiss={radiant.dismissRadiant}
       />
-      <StudyZipProgressBanner
-        progress={zipDownloader.zipProgress}
-        error={zipDownloader.zipError}
-        success={zipDownloader.zipSuccess}
-        onCancel={zipDownloader.cancelDownload}
-        onDismiss={zipDownloader.dismissZip}
+      <AutoParallelPrefetchPanel
+        snapshot={prefetchSnap}
+        autoPrefetch={autoPrefetch}
+        onToggleAutoPrefetch={handleToggleAutoPrefetch}
+        assignedStudyIds={Array.from(new Set(orders.map((o) => Number(o.study_db_id)).filter(Boolean)))}
+        onClearCache={() => studyPrefetchManager.clearAllCache()}
+        onCancelStudy={(sid) => studyPrefetchManager.cancelStudy(sid)}
+        onDismissNotification={() => studyPrefetchManager.clearNotification()}
       />
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
         {loading && (
@@ -1414,14 +1411,16 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                       </TableRow>
                     ))
                   : filteredOrders.map((o) => {
-                      const isDownloadingThis = Boolean(o.study_db_id) && zipDownloader.downloadingStudyId === o.study_db_id;
+                      const studyId = o.study_db_id ? Number(o.study_db_id) : null;
+                      const cacheSt = studyId ? prefetchSnap.byStudyId?.[studyId] : null;
+                      const isReady = cacheSt?.status === 'ready';
+                      const isActive = cacheSt?.status === 'fetching' || cacheSt?.status === 'downloading';
+                      const isQueued = cacheSt?.status === 'queued';
                       const dlPct =
-                        isDownloadingThis && zipDownloader.zipProgress?.total > 0
-                          ? Math.min(
-                              100,
-                              Math.round(((zipDownloader.zipProgress.completed || 0) / zipDownloader.zipProgress.total) * 100)
-                            )
+                        isActive && cacheSt?.total > 0
+                          ? Math.min(100, Math.round(((cacheSt.completed || 0) / cacheSt.total) * 100))
                           : null;
+
                       return (
                         <TableRow key={`${o.id}-${o.study_db_id || 'none'}`} hover>
                           <TableCell><Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography><Typography variant="caption" color="text.secondary">{o.order_id} · {o.age}y/{o.gender}</Typography></TableCell>
@@ -1433,7 +1432,38 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                             />
                           </TableCell>
                           <TableCell><StatusChip status={o.priority} /></TableCell>
-                          <TableCell>{o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}</TableCell>
+                          <TableCell>
+                            <Stack spacing={0.5} alignItems="flex-start">
+                              {o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}
+                              {isReady && (
+                                <Chip
+                                  size="small"
+                                  icon={<CloudDoneIcon sx={{ fontSize: 13 }} />}
+                                  label={`Ready · ${formatBytes(cacheSt.totalBytes || 0)}`}
+                                  color="success"
+                                  variant="outlined"
+                                  sx={{ height: 20, fontSize: '0.67rem', fontWeight: 700, borderRadius: 0 }}
+                                />
+                              )}
+                              {isActive && (
+                                <Box sx={{ width: 112 }}>
+                                  <Typography variant="caption" sx={{ fontSize: '0.67rem', fontWeight: 700, color: '#0b5574', display: 'block' }}>
+                                    {dlPct !== null ? `Pre-loading ${dlPct}%` : 'Preparing...'}
+                                  </Typography>
+                                  <LinearProgress
+                                    variant={dlPct !== null ? 'determinate' : 'indeterminate'}
+                                    value={dlPct || 0}
+                                    sx={{ height: 4, borderRadius: 0 }}
+                                  />
+                                </Box>
+                              )}
+                              {isQueued && (
+                                <Typography variant="caption" sx={{ fontSize: '0.67rem', color: '#64748b' }}>
+                                  Queued for auto-cache
+                                </Typography>
+                              )}
+                            </Stack>
+                          </TableCell>
                           <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
                           <TableCell align="right">
                             <Stack direction="row" spacing={1} justifyContent="flex-end">
@@ -1451,23 +1481,43 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                               )}
                               <Tooltip
                                 title={
-                                  o.study_db_id
-                                    ? 'Download full DICOM study as ZIP archive'
-                                    : 'Awaiting CT scan images for this patient'
+                                  !o.study_db_id
+                                    ? 'Awaiting CT scan images for this patient'
+                                    : isReady
+                                      ? `Pre-downloaded (${formatBytes(cacheSt.totalBytes || 0)}) — click to save ZIP instantly`
+                                      : isActive
+                                        ? cacheSt.willAutoSave
+                                          ? 'Downloading in background — ZIP will save automatically at 100%'
+                                          : 'Already pre-downloading — click to save automatically once complete'
+                                        : 'Download full DICOM study as ZIP archive'
                                 }
                               >
                                 <span>
                                   <Button
                                     size="small"
                                     variant="contained"
-                                    startIcon={<DownloadIcon />}
-                                    disabled={!o.study_db_id || Boolean(zipDownloader.downloadingStudyId)}
+                                    color={isReady ? 'success' : 'primary'}
+                                    startIcon={isReady ? <BoltIcon /> : <DownloadIcon />}
+                                    disabled={!o.study_db_id}
                                     onClick={() =>
-                                      zipDownloader.downloadStudyZip(o.study_db_id, `${o.patient_name} (${o.order_id})`)
+                                      studyPrefetchManager.downloadOrSaveStudy(
+                                        o.study_db_id,
+                                        `${o.patient_name} (${o.order_id})`
+                                      )
                                     }
                                     sx={{ borderRadius: 0 }}
                                   >
-                                    {isDownloadingThis ? (dlPct !== null ? `ZIP ${dlPct}%` : 'Preparing...') : 'Download ZIP'}
+                                    {isReady
+                                      ? 'Instant ZIP'
+                                      : isActive
+                                        ? cacheSt.willAutoSave
+                                          ? dlPct !== null
+                                            ? `Saving ${dlPct}%`
+                                            : 'Preparing...'
+                                          : dlPct !== null
+                                            ? `ZIP ${dlPct}%`
+                                            : 'Preparing...'
+                                        : 'Download ZIP'}
                                   </Button>
                                 </span>
                               </Tooltip>

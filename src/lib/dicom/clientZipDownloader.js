@@ -111,6 +111,156 @@ async function fetchSliceBytesWithRetry(url, signal) {
   throw lastErr || new Error('Failed to fetch CT slice');
 }
 
+export function triggerBlobDownload(blob, zipFileName) {
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = zipFileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+}
+
+export function prepareStudyZipItems(study, allFiles = [], resolveFallbackUrl = null, patientLabel = '') {
+  const dcmFiles = allFiles.filter(
+    (f) => !(f.mime_type || '').startsWith('image/') || /\.dcm$/i.test(f.original_name || f.file_name || '')
+  );
+  const sourceFiles = dcmFiles.length > 0 ? dcmFiles : allFiles;
+
+  const rawPatient = patientLabel || study?.patient_name || study?.patient_name_dicom || `Study_${study?.id || 'CT'}`;
+  const safePatient =
+    String(rawPatient)
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'CT_STUDY';
+  const zipFileName = `${safePatient}_DICOM.zip`;
+
+  const seenNames = new Map();
+  const items = sourceFiles.map((f, idx) => {
+    const serPrefix = f.series_number != null ? `S${String(f.series_number).padStart(2, '0')}_` : '';
+    const rawBase = (f.original_name || f.file_name || `slice_${String(idx + 1).padStart(4, '0')}.dcm`).replace(
+      /[^a-zA-Z0-9._-]/g,
+      '_'
+    );
+    const withExt =
+      /\.dcm$/i.test(rawBase) || (f.mime_type || '').startsWith('image/') ? rawBase : `${rawBase}.dcm`;
+    const base = `${serPrefix}${String(idx + 1).padStart(4, '0')}_${withExt}`;
+    const count = seenNames.get(base) || 0;
+    seenNames.set(base, count + 1);
+    const uniqueName = count > 0 ? base.replace(/(\.[^.]+)?$/, `_${count}$1`) : base;
+    const rawUrl = f.signed_url || (resolveFallbackUrl ? resolveFallbackUrl(f) : `/api/dicom/files/${f.id}`);
+    const url = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : typeof window !== 'undefined'
+        ? `${window.location.origin}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+        : rawUrl;
+    return {
+      name: uniqueName,
+      size: Number(f.file_size || 0),
+      url,
+    };
+  });
+
+  const estimatedBytes = items.reduce((sum, it) => sum + Number(it.size || 0), 0);
+  return { zipFileName, items, estimatedBytes };
+}
+
+/**
+ * Downloads an array of { name, url, size } items in parallel and builds a valid .zip Blob
+ * suitable for IndexedDB caching or instant client-side download.
+ */
+export async function buildStudyZipBlob({ items, concurrency = 4, signal, onProgress }) {
+  if (!items || items.length === 0) {
+    throw new Error('No DICOM files available to package.');
+  }
+
+  const encoder = new TextEncoder();
+  const { dosTime, dosDate } = getDosDateTime();
+  const totalCount = items.length;
+  const estimatedBytes = items.reduce((sum, it) => sum + Number(it.size || 0), 0);
+  const memoryChunks = [];
+
+  let offset = 0;
+  let completed = 0;
+  let failed = 0;
+  let downloadedBytes = 0;
+  const centralEntries = [];
+
+  let nextIdx = 0;
+  const workerCount = Math.min(concurrency, items.length);
+
+  onProgress?.({ completed: 0, total: totalCount, bytes: 0, totalBytes: estimatedBytes, failed: 0 });
+
+  const runWorker = async () => {
+    while (true) {
+      if (signal?.aborted) return;
+      const myIdx = nextIdx;
+      nextIdx += 1;
+      if (myIdx >= items.length) return;
+
+      const item = items[myIdx];
+      try {
+        const bytes = await fetchSliceBytesWithRetry(item.url, signal);
+        if (signal?.aborted) return;
+
+        const nameBytes = encoder.encode(`dicom/${item.name}`);
+        const crc = crc32(bytes);
+        const size = bytes.byteLength;
+        const entryOffset = offset;
+        const header = buildLocalHeader(nameBytes, crc, size, dosTime, dosDate);
+        memoryChunks.push(header, bytes);
+        offset += header.byteLength + size;
+        centralEntries.push({
+          nameBytes,
+          crc,
+          size,
+          dosTime,
+          dosDate,
+          offset: entryOffset,
+        });
+
+        completed += 1;
+        downloadedBytes += size;
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted) return;
+        failed += 1;
+      }
+
+      onProgress?.({
+        completed,
+        total: totalCount,
+        bytes: downloadedBytes,
+        totalBytes: Math.max(estimatedBytes, downloadedBytes),
+        failed,
+      });
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  if (signal?.aborted) {
+    return { cancelled: true };
+  }
+
+  if (centralEntries.length === 0) {
+    throw new Error('Unable to download CT slices from storage. Please check your internet connection.');
+  }
+
+  const cdStart = offset;
+  let cdSize = 0;
+  for (const entry of centralEntries) {
+    const cdEntry = buildCentralDirEntry(entry);
+    memoryChunks.push(cdEntry);
+    cdSize += cdEntry.byteLength;
+  }
+  const eocd = buildEndOfCentralDir(centralEntries.length, cdSize, cdStart);
+  memoryChunks.push(eocd);
+
+  const blob = new Blob(memoryChunks, { type: 'application/zip' });
+  return { cancelled: false, blob, completed, failed, totalBytes: downloadedBytes };
+}
+
 /**
  * Downloads an array of { name, url, size } items directly from Hostinger in parallel
  * and writes them into a valid .zip archive saved to the user's computer.
@@ -258,14 +408,7 @@ export async function downloadStudyAsClientZip({
       await writable.close();
     } else {
       const blob = new Blob(memoryChunks, { type: 'application/zip' });
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = zipFileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      triggerBlobDownload(blob, zipFileName);
     }
 
     return { cancelled: false, completed, failed, totalBytes: downloadedBytes };
