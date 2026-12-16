@@ -852,11 +852,11 @@ function RadiantLaunchBanner({ protocolUrl, patientLabel, error, onDismiss }) {
                 color="inherit"
                 startIcon={<DownloadIcon />}
                 component="a"
-                href="/downloads/RahatCTScan-Desktop-Setup.zip"
-                download
+                href="/downloads/RahatCTScan-Desktop-Setup.zip?v=2.2"
+                download="RahatCTScan-Desktop-Setup-v2.2.zip"
                 sx={{ borderRadius: 0 }}
               >
-                Download Launcher Setup
+                Download Launcher v2.2
               </Button>
               <Button size="small" color="inherit" onClick={onDismiss} sx={{ borderRadius: 0 }}>
                 Dismiss

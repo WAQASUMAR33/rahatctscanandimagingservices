@@ -284,7 +284,7 @@ namespace RahatRadiAntLauncher
             completeMarkerPath = Path.Combine(studyDir, ".radiant_complete");
             zipTempPath = Path.Combine(cacheRoot, "study_" + this.studyId + "_" + DateTime.Now.Ticks + ".zip");
 
-            Text = "Opening Study in RadiAnt DICOM Viewer";
+            Text = "Opening Study in RadiAnt DICOM Viewer (v2.2)";
             Width = 480;
             Height = 212;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -296,7 +296,7 @@ namespace RahatRadiAntLauncher
             Panel header = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Color.FromArgb(7, 54, 74) };
             Label lblTitle = new Label
             {
-                Text = "RAHAT CT SCAN — RADIANT LAUNCHER",
+                Text = "RAHAT CT SCAN — RADIANT LAUNCHER v2.2",
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
                 Location = new Point(16, 15),
@@ -1070,7 +1070,7 @@ namespace RahatCTScanSetup
                 "RahatCTScanApp"
             );
 
-            Text = "Rahat CT Scan & Imaging Services — Desktop App Setup";
+            Text = "Rahat CT Scan & Imaging Services — Desktop App Setup v2.2";
             Width = 535;
             Height = 398;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1105,7 +1105,7 @@ namespace RahatCTScanSetup
             };
             Label lblSub = new Label
             {
-                Text = "Windows Desktop App + 1-Click RadiAnt DICOM Viewer Launcher",
+                Text = "Windows Desktop App + Multi-Window RadiAnt Launcher (v2.2)",
                 ForeColor = Color.FromArgb(153, 246, 228),
                 Font = new Font("Segoe UI", 8.6f),
                 Location = new Point(80, 43),
@@ -1230,6 +1230,16 @@ namespace RahatCTScanSetup
                 string exePath = Path.Combine(installDir, EXE_NAME);
                 string launcherPath = Path.Combine(installDir, LAUNCHER_NAME);
                 string icoPath = Path.Combine(installDir, ICO_NAME);
+
+                // Stop any lingering older launcher process so RadiAntLauncher.exe overwrites cleanly
+                try
+                {
+                    foreach (Process p in Process.GetProcessesByName("RadiAntLauncher"))
+                    {
+                        try { p.Kill(); p.WaitForExit(1500); } catch { }
+                    }
+                }
+                catch { }
 
                 File.WriteAllBytes(exePath, DecompressBase64(EXE_GZ_B64));
                 File.WriteAllBytes(launcherPath, DecompressBase64(LAUNCHER_GZ_B64));

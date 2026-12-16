@@ -932,8 +932,8 @@ export default function RadiantDicomViewer({
               size="small"
               variant="outlined"
               component="a"
-              href="/downloads/RahatCTScan-Desktop-Setup.zip"
-              download="RahatCTScan-Desktop-Setup.zip"
+              href="/downloads/RahatCTScan-Desktop-Setup.zip?v=2.2"
+              download="RahatCTScan-Desktop-Setup-v2.2.zip"
               startIcon={<DownloadIcon sx={{ fontSize: 14 }} />}
               sx={{
                 py: 0.2,
