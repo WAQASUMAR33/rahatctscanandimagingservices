@@ -12,8 +12,8 @@ const DB_NAME = 'rahat_dicom_zip_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'studies';
 
-const MAX_CACHED_STUDIES = 6;
-const CACHE_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
+const MAX_CACHED_STUDIES = 12;
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MAX_AUTO_CACHE_BYTES = 750 * 1024 * 1024; // 750 MB safety cap for browser disk cache
 const MAX_PARALLEL_STUDIES = 2; // Download 2 DICOM studies simultaneously in parallel
 const AUTO_SLICES_PER_STUDY = 4; // 4 parallel slice streams per study (8 total concurrent streams)

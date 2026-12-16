@@ -110,16 +110,20 @@ export async function GET(request, context) {
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
       const [reports] = await pool.query(
         `SELECT rr.*,
+                COALESCE(rr.study_db_id, ds.id) AS study_db_id,
                 po.order_id, po.accession_number, po.test_id_snapshot, po.test_title_snapshot,
                 po.scan_status, po.report_collected_at, po.report_collected_by_name, po.created_at AS order_created_at,
                 p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.cnic_or_id, p.address, p.referred_by, p.clinical_history,
                 rad.full_name AS radiologist_name, rad.user_id AS radiologist_user_id,
-                ds.study_uid, ds.verification_status AS study_verification_status
+                ds.study_uid, ds.verification_status AS study_verification_status, ds.storage_status AS study_storage_status
          FROM radiology_reports rr
          JOIN patient_orders po ON po.id = rr.order_db_id
          JOIN patients p ON p.id = po.patient_db_id
          LEFT JOIN users rad ON rad.id = rr.radiologist_id
-         LEFT JOIN dicom_studies ds ON ds.id = rr.study_db_id
+         LEFT JOIN dicom_studies ds ON ds.id = COALESCE(
+           rr.study_db_id,
+           (SELECT MAX(ds2.id) FROM dicom_studies ds2 WHERE ds2.order_db_id = po.id)
+         )
          ${whereSql}
          ORDER BY rr.updated_at DESC LIMIT 100`,
         params

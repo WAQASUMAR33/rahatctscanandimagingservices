@@ -395,12 +395,21 @@ namespace RahatRadiAntLauncher
             ServicePointManager.DefaultConnectionLimit = 16;
             ServicePointManager.Expect100Continue = false;
 
-            // Instant launch if already fully cached locally!
+            // 1. Instant launch if already fully cached locally in RadiAntCache!
             if (File.Exists(completeMarkerPath) && Directory.Exists(studyDir) && Directory.GetFiles(studyDir, "*.dcm", SearchOption.TopDirectoryOnly).Length > 0)
             {
+                try { Directory.SetLastWriteTime(studyDir, DateTime.Now); } catch { }
                 SetStatus("Loaded from local cache — launching RadiAnt DICOM Viewer...", 100);
                 LaunchRadiAnt(radiantExe, studyDir);
                 Close();
+                return;
+            }
+
+            // 2. If user already downloaded this study's ZIP to Downloads/Desktop, extract locally (ZERO internet download!)
+            string localZip = FindLocalDownloadedStudyZip();
+            if (!string.IsNullOrEmpty(localZip))
+            {
+                BeginExtractLocalZipAndLaunch(radiantExe, localZip);
                 return;
             }
 
@@ -794,12 +803,113 @@ namespace RahatRadiAntLauncher
             return null;
         }
 
+        private string FindLocalDownloadedStudyZip()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(studyId)) return null;
+                string pattern = "*_S" + studyId + "_DICOM*.zip";
+                string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string downloadsDir = Path.Combine(userProfile, "Downloads");
+                string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string[] searchDirs = new string[] { downloadsDir, desktopDir };
+                string bestMatch = null;
+                DateTime bestTime = DateTime.MinValue;
+
+                foreach (string dir in searchDirs)
+                {
+                    if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                    string[] matches = Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly);
+                    foreach (string fp in matches)
+                    {
+                        FileInfo fi = new FileInfo(fp);
+                        if (fi.Length > 1024 && fi.LastWriteTime > bestTime)
+                        {
+                            bestTime = fi.LastWriteTime;
+                            bestMatch = fp;
+                        }
+                    }
+                }
+                return bestMatch;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void BeginExtractLocalZipAndLaunch(string radiantExe, string localZipPath)
+        {
+            SetStatus("Found locally downloaded DICOM ZIP — extracting to local cache...", -1);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Directory.CreateDirectory(studyDir);
+                    int extracted = 0;
+                    using (ZipArchive archive = ZipFile.OpenRead(localZipPath))
+                    {
+                        int totalEntries = archive.Entries.Count;
+                        int idx = 0;
+                        foreach (ZipArchiveEntry entry in archive.Entries)
+                        {
+                            if (cancelled) return;
+                            idx++;
+                            if (string.IsNullOrEmpty(entry.Name)) continue;
+                            if (!entry.Name.EndsWith(".dcm", StringComparison.OrdinalIgnoreCase)) continue;
+                            string safeName = Path.GetFileName(entry.Name);
+                            string outFile = Path.Combine(studyDir, safeName);
+                            entry.ExtractToFile(outFile, true);
+                            extracted++;
+                            if (totalEntries > 0 && (extracted % 25 == 0 || idx == totalEntries))
+                            {
+                                int pct = Math.Min(99, (idx * 100) / totalEntries);
+                                SetStatus("Preparing local DICOM cache (" + extracted + " slices)...", pct);
+                            }
+                        }
+                    }
+
+                    if (extracted > 0)
+                    {
+                        try { File.WriteAllText(completeMarkerPath, extracted.ToString()); } catch { }
+                        try { Directory.SetLastWriteTime(studyDir, DateTime.Now); } catch { }
+                        SetStatus("Ready (" + extracted + " slices from local machine) — opening RadiAnt...", 100);
+                        LaunchRadiAnt(radiantExe, studyDir);
+                        try { Invoke(new Action(delegate { Close(); })); } catch { }
+                        return;
+                    }
+                }
+                catch { }
+
+                // Fallback to online parallel manifest download if local ZIP was incomplete/corrupted
+                try
+                {
+                    Invoke(new Action(delegate
+                    {
+                        if (!string.IsNullOrEmpty(manifestUrl))
+                        {
+                            BeginParallelManifestDownload(radiantExe);
+                        }
+                        else if (!string.IsNullOrEmpty(downloadUrl))
+                        {
+                            BeginLegacyZipDownload(radiantExe);
+                        }
+                        else
+                        {
+                            Close();
+                        }
+                    }));
+                }
+                catch { }
+            });
+        }
+
         private void CleanupOldCache()
         {
             try
             {
                 if (!Directory.Exists(cacheRoot)) return;
-                DateTime cutoff = DateTime.Now.AddDays(-7);
+                DateTime cutoff = DateTime.Now.AddDays(-30);
                 foreach (string dir in Directory.GetDirectories(cacheRoot))
                 {
                     if (string.Equals(dir, studyDir, StringComparison.OrdinalIgnoreCase)) continue;

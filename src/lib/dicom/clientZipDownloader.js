@@ -133,8 +133,9 @@ export function prepareStudyZipItems(study, allFiles = [], resolveFallbackUrl = 
     String(rawPatient)
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .replace(/^_+|_+$/g, '')
-      .slice(0, 48) || 'CT_STUDY';
-  const zipFileName = `${safePatient}_DICOM.zip`;
+      .slice(0, 42) || 'CT_STUDY';
+  const studyTag = study?.id ? `_S${study.id}` : '';
+  const zipFileName = `${safePatient}${studyTag}_DICOM.zip`;
 
   const seenNames = new Map();
   const items = sourceFiles.map((f, idx) => {
