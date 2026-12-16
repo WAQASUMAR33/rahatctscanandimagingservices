@@ -120,10 +120,13 @@ export async function GET(request, context) {
          JOIN patient_orders po ON po.id = rr.order_db_id
          JOIN patients p ON p.id = po.patient_db_id
          LEFT JOIN users rad ON rad.id = rr.radiologist_id
-         LEFT JOIN dicom_studies ds ON ds.id = COALESCE(
-           rr.study_db_id,
-           (SELECT MAX(ds2.id) FROM dicom_studies ds2 WHERE ds2.order_db_id = po.id)
-         )
+         LEFT JOIN (
+           SELECT order_db_id, MAX(id) AS latest_study_id
+           FROM dicom_studies
+           WHERE order_db_id IS NOT NULL
+           GROUP BY order_db_id
+         ) ds_latest ON ds_latest.order_db_id = po.id
+         LEFT JOIN dicom_studies ds ON ds.id = COALESCE(rr.study_db_id, ds_latest.latest_study_id)
          ${whereSql}
          ORDER BY rr.updated_at DESC LIMIT 100`,
         params
