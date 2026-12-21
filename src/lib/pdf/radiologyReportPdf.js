@@ -278,35 +278,57 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     doc.text(String(text || ''), x, y);
   };
 
-  // Renders inline mixed simple + bold paragraph runs with exact A4 right-margin wrapping across page breaks
-  const renderParagraphRuns = (rawHtml, { indentX = marginX + 3, defaultBold = false } = {}) => {
+  // Renders inline mixed simple + bold paragraph runs with full justification & exact A4 right-margin wrapping
+  const renderParagraphRuns = (rawHtml, { indentX = marginX + 3, defaultBold = false, justify = true } = {}) => {
     const runs = convertToParagraphRuns(rawHtml);
     if (runs.length === 0) return;
 
     const maxW = Math.max(40, rightX - indentX - 1.5);
-    // Tokenize into alternating word / space tokens while keeping bold flag per token
-    const tokens = [];
-    for (const run of runs) {
-      const isBold = Boolean(run.bold || defaultBold);
-      const parts = String(run.text || '').split(/(\s+)/);
-      for (const part of parts) {
-        if (!part) continue;
-        tokens.push({ text: part, bold: isBold, isSpace: /^\s+$/.test(part) });
-      }
-    }
-
-    const lines = [];
-    let currentLine = [];
-    let currentW = 0;
-
     const measureToken = (text, bold) => {
       doc.setFont('helvetica', bold ? 'bold' : 'normal');
       doc.setFontSize(bodyFontSize);
       return doc.getTextWidth(text);
     };
 
+    // Group adjacent non-space segments into atomic word clusters so punctuation (e.g. <strong>VUJ</strong>.) never splits across lines
+    const units = [];
+    let activeCluster = null;
+    const flushCluster = () => {
+      if (activeCluster && activeCluster.parts.length > 0) {
+        units.push(activeCluster);
+      }
+      activeCluster = null;
+    };
+
+    for (const run of runs) {
+      const isBold = Boolean(run.bold || defaultBold);
+      const parts = String(run.text || '').split(/(\s+)/);
+      for (const part of parts) {
+        if (!part) continue;
+        if (/^\s+$/.test(part)) {
+          flushCluster();
+          const prevUnit = units[units.length - 1];
+          if (!prevUnit || !prevUnit.isSpace) {
+            units.push({ isSpace: true, text: ' ', bold: false, width: measureToken(' ', false) });
+          }
+        } else {
+          const w = measureToken(part, isBold);
+          if (!activeCluster) {
+            activeCluster = { isSpace: false, parts: [{ text: part, bold: isBold, width: w }], width: w };
+          } else {
+            activeCluster.parts.push({ text: part, bold: isBold, width: w });
+            activeCluster.width += w;
+          }
+        }
+      }
+    }
+    flushCluster();
+
+    const lines = [];
+    let currentLine = [];
+    let currentW = 0;
+
     const pushCurrentLine = () => {
-      // Trim trailing whitespace token
       while (currentLine.length > 0 && currentLine[currentLine.length - 1].isSpace) {
         currentLine.pop();
       }
@@ -315,59 +337,65 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
       currentW = 0;
     };
 
-    for (const tok of tokens) {
-      if (tok.isSpace && currentLine.length === 0) continue;
-      const piece = tok.isSpace ? ' ' : tok.text;
-      const w = measureToken(piece, tok.bold);
+    for (const unit of units) {
+      if (unit.isSpace && currentLine.length === 0) continue;
 
-      if (currentLine.length > 0 && currentW + w > maxW) {
+      if (currentLine.length > 0 && currentW + unit.width > maxW) {
         pushCurrentLine();
-        if (tok.isSpace) continue;
+        if (unit.isSpace) continue;
       }
 
-      // If a single long unbreakable token exceeds maxW, split safely via jsPDF
-      if (currentLine.length === 0 && w > maxW && !tok.isSpace) {
-        doc.setFont('helvetica', tok.bold ? 'bold' : 'normal');
+      // If a single long unbreakable word cluster exceeds maxW, split safely via jsPDF
+      if (currentLine.length === 0 && !unit.isSpace && unit.width > maxW) {
+        const plainWord = unit.parts.map((p) => p.text).join('');
+        const wordBold = Boolean(unit.parts[0]?.bold);
+        doc.setFont('helvetica', wordBold ? 'bold' : 'normal');
         doc.setFontSize(bodyFontSize);
-        const chunks = doc.splitTextToSize(piece, maxW);
+        const chunks = doc.splitTextToSize(plainWord, maxW);
         for (let c = 0; c < chunks.length; c += 1) {
           const ch = chunks[c];
-          const cw = measureToken(ch, tok.bold);
+          const cw = measureToken(ch, wordBold);
+          const chunkUnit = { isSpace: false, parts: [{ text: ch, bold: wordBold, width: cw }], width: cw };
           if (c < chunks.length - 1) {
-            lines.push([{ text: ch, bold: tok.bold, width: cw, isSpace: false }]);
+            lines.push([chunkUnit]);
           } else {
-            currentLine = [{ text: ch, bold: tok.bold, width: cw, isSpace: false }];
+            currentLine = [chunkUnit];
             currentW = cw;
           }
         }
         continue;
       }
 
-      currentLine.push({ text: piece, bold: tok.bold, width: w, isSpace: tok.isSpace });
-      currentW += w;
+      currentLine.push(unit);
+      currentW += unit.width;
     }
     pushCurrentLine();
 
     for (let i = 0; i < lines.length; i += 1) {
       if (i > 0) y += bodyLineStep;
       ensureSpace(bodyLineStep + 1);
+
+      const lineUnits = lines[i];
+      const isLastLine = i === lines.length - 1;
+      const spaceCount = lineUnits.reduce((acc, u) => acc + (u.isSpace ? 1 : 0), 0);
+      const naturalW = lineUnits.reduce((acc, u) => acc + u.width, 0);
+      const remaining = Math.max(0, maxW - naturalW);
+      // Full typographic justification on every line except the final line of the paragraph
+      const extraPerSpace = justify && !isLastLine && spaceCount > 0 ? remaining / spaceCount : 0;
+
       let cursorX = indentX;
-      // Merge adjacent same-bold segments on the same line for crisp kerning
-      const lineSegs = [];
-      for (const seg of lines[i]) {
-        const prev = lineSegs[lineSegs.length - 1];
-        if (prev && prev.bold === seg.bold) {
-          prev.text += seg.text;
-        } else {
-          lineSegs.push({ text: seg.text, bold: seg.bold });
+      for (const u of lineUnits) {
+        if (u.isSpace) {
+          cursorX += u.width + extraPerSpace;
+          continue;
         }
-      }
-      for (const seg of lineSegs) {
-        doc.setFont('helvetica', seg.bold ? 'bold' : 'normal');
-        doc.setFontSize(bodyFontSize);
-        doc.setTextColor(0, 0, 0);
-        doc.text(seg.text, cursorX, y);
-        cursorX += doc.getTextWidth(seg.text);
+        for (const seg of u.parts) {
+          doc.setFont('helvetica', seg.bold ? 'bold' : 'normal');
+          doc.setFontSize(bodyFontSize);
+          doc.setTextColor(0, 0, 0);
+          doc.text(seg.text, cursorX, y);
+          cursorX += seg.width;
+        }
       }
     }
     y += bodyLineStep + bodyParaGap;
@@ -522,14 +550,19 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
 
   if (stripHtmlToText(report.technique)) {
     const techPlain = stripHtmlToText(report.technique).replace(/^technique\s*:\s*/i, '');
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(bodyFontSize);
-    const techLines = doc.splitTextToSize(`Technique: ${techPlain}`, contentW - 4.5);
-    for (let i = 0; i < techLines.length; i += 1) {
-      if (i > 0) y += bodyLineStep;
-      drawBodyLine(techLines[i], marginX + 3, { bold: false });
+    if (paragraphMode) {
+      renderParagraphRuns(`Technique: ${techPlain}`, { indentX: marginX + 3, defaultBold: false, justify: true });
+      y += 0.4;
+    } else {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(bodyFontSize);
+      const techLines = doc.splitTextToSize(`Technique: ${techPlain}`, contentW - 4.5);
+      for (let i = 0; i < techLines.length; i += 1) {
+        if (i > 0) y += bodyLineStep;
+        drawBodyLine(techLines[i], marginX + 3, { bold: false });
+      }
+      y += bodyLineStep + 1.2;
     }
-    y += bodyLineStep + 1.2;
   }
 
   if (stripHtmlToText(report.findings)) {

@@ -260,7 +260,15 @@ export default function PrintableRadiologyReport({ branding = {}, report = {}, p
           </Typography>
           <Box sx={{ pl: 1.5 }}>
             {stripHtmlToText(report.technique) && (
-              <Typography sx={{ fontSize: '0.82rem', color: '#000000', mb: 0.8, lineHeight: 1.55 }}>
+              <Typography
+                sx={{
+                  fontSize: '0.82rem',
+                  color: '#000000',
+                  mb: 0.8,
+                  lineHeight: 1.55,
+                  ...(paragraphMode ? { textAlign: 'justify', textJustify: 'inter-word' } : {}),
+                }}
+              >
                 Technique: {stripHtmlToText(report.technique).replace(/^technique\s*:\s*/i, '')}
               </Typography>
             )}

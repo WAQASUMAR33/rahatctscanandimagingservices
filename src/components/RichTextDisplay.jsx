@@ -43,6 +43,7 @@ export default function RichTextDisplay({
         fontWeight: bold ? 700 : 400,
         color: '#0f172a',
         wordBreak: 'break-word',
+        ...(paragraphMode ? { textAlign: 'justify', textJustify: 'inter-word' } : {}),
         '& p': { margin: '0 0 0.45em 0' },
         '& p:last-child': { marginBottom: 0 },
         '& h3': { fontSize: '1rem', fontWeight: 700, color: '#07364a', margin: '0.4em 0 0.3em 0' },
