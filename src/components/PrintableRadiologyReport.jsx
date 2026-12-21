@@ -11,7 +11,7 @@ import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
  * Official A4 Radiology Diagnostic Report Preview matching the A4 PDF report 1-to-1.
  * Pulls live hospital branding from Admin Branding Settings.
  */
-export default function PrintableRadiologyReport({ branding = {}, report = {} }) {
+export default function PrintableRadiologyReport({ branding = {}, report = {}, paragraphMode = false }) {
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const phones = [branding.phone_primary, branding.phone_secondary].filter(Boolean).join('  |  ');
   const emailWeb = [branding.email, branding.website].filter(Boolean).join('  |  ');
@@ -248,7 +248,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
               History:
             </Typography>
             <Box sx={{ pl: 1.5 }}>
-              <RichTextDisplay content={historyContent} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
+              <RichTextDisplay content={historyContent} paragraphMode={paragraphMode} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
             </Box>
           </Box>
         )}
@@ -267,7 +267,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
             <Typography sx={{ fontSize: '0.82rem', color: '#000000', mb: 0.6 }}>
               Findings:
             </Typography>
-            <RichTextDisplay content={report.findings} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
+            <RichTextDisplay content={report.findings} paragraphMode={paragraphMode} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
           </Box>
         </Box>
 
@@ -277,7 +277,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
             Impression ({reportTimestamp}):
           </Typography>
           <Box sx={{ pl: 1.5 }}>
-            <RichTextDisplay content={report.impression} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
+            <RichTextDisplay content={report.impression} paragraphMode={paragraphMode} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
           </Box>
         </Box>
 
@@ -288,7 +288,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {} })
               Recommendations:
             </Typography>
             <Box sx={{ pl: 1.5 }}>
-              <RichTextDisplay content={report.recommendations} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
+              <RichTextDisplay content={report.recommendations} paragraphMode={paragraphMode} sx={{ mb: 0, fontSize: '0.82rem', color: '#000000' }} />
             </Box>
           </Box>
         )}

@@ -35,6 +35,7 @@ import StatusChip from '@/components/StatusChip';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import ReportFormatToggle, { useReportParagraphMode } from '@/components/ReportFormatToggle';
 import {
   downloadRadiologyReportPdf,
   openRadiologyReportPdfTab,
@@ -428,6 +429,7 @@ export function DoctorTestReportsPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [viewReport, setViewReport] = useState(null);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
 
   const load = useCallback(async () => {
     const [rRes, bRes] = await Promise.all([
@@ -568,29 +570,34 @@ export function DoctorTestReportsPage() {
 
       {/* Official A4 Branded Printable Radiology Report Dialog */}
       <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="md" fullWidth>
-        <DialogTitle className="no-print">Official A4 Radiology Report — {viewReport?.report_id}</DialogTitle>
+        <DialogTitle className="no-print">
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <span>Official A4 Radiology Report — {viewReport?.report_id}</span>
+            <ReportFormatToggle paragraphMode={paragraphMode} onChange={setParagraphMode} />
+          </Stack>
+        </DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
-          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
+          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} paragraphMode={paragraphMode} />}
         </DialogContent>
         <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
           <Button
             variant="outlined"
             startIcon={<OpenInNewIcon />}
-            onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport })}
+            onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport, paragraphMode })}
           >
             Open A4 PDF
           </Button>
           <Button
             variant="outlined"
             startIcon={<PictureAsPdfIcon />}
-            onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport })}
+            onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport, paragraphMode })}
           >
             Download PDF
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
-            onClick={() => printRadiologyReportPdf({ branding, report: viewReport })}
+            onClick={() => printRadiologyReportPdf({ branding, report: viewReport, paragraphMode })}
           >
             Print A4 Report
           </Button>

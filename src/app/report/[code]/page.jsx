@@ -26,6 +26,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { useBranding } from '@/context/BrandingContext';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import ReportFormatToggle, { useReportParagraphMode } from '@/components/ReportFormatToggle';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import {
   downloadRadiologyReportPdf,
@@ -59,6 +60,7 @@ export default function PublicQrReportPage() {
   const [data, setData] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [busyPdf, setBusyPdf] = useState(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
 
   const loadStatus = useCallback(async () => {
     if (!code) {
@@ -92,7 +94,7 @@ export default function PublicQrReportPage() {
     if (!data?.report) return;
     setBusyPdf(true);
     try {
-      await fn({ branding, report: data.report });
+      await fn({ branding, report: data.report, paragraphMode });
     } finally {
       setBusyPdf(false);
     }
@@ -185,7 +187,8 @@ export default function PublicQrReportPage() {
               icon={<VerifiedIcon />}
               sx={{ mb: 2, borderRadius: 0, border: '1px solid #86efac' }}
               action={
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <ReportFormatToggle paragraphMode={paragraphMode} onChange={setParagraphMode} />
                   <Button
                     size="small"
                     variant="outlined"
@@ -226,7 +229,7 @@ export default function PublicQrReportPage() {
               <strong>{data.report.report_id}</strong> has been electronically signed and finalized.
             </Alert>
 
-            <PrintableRadiologyReport branding={branding} report={data.report} />
+            <PrintableRadiologyReport branding={branding} report={data.report} paragraphMode={paragraphMode} />
           </Box>
         ) : (
           /* ================= REPORT STILL IN PROGRESS VIEW ================= */

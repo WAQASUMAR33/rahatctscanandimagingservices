@@ -57,6 +57,7 @@ import StatusChip from '@/components/StatusChip';
 import SearchableSelect from '@/components/SearchableSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import ReportFormatToggle, { useReportParagraphMode } from '@/components/ReportFormatToggle';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import {
   downloadRadiologyReportPdf,
@@ -79,6 +80,7 @@ function CompletedReportsTablePanel({
   const [dateTo, setDateTo] = useState('');
   const [viewReport, setViewReport] = useState(null);
   const [printingId, setPrintingId] = useState(null);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
 
   const filteredReports = filterPatientRecords(
     reports,
@@ -101,7 +103,7 @@ function CompletedReportsTablePanel({
     setPrintingId(report.id);
     try {
       await api.post(`/reports/${report.id}/print`);
-      await printRadiologyReportPdf({ branding, report });
+      await printRadiologyReportPdf({ branding, report, paragraphMode });
       if (onReload) onReload();
     } catch (err) {
       if (onNotify) {
@@ -244,10 +246,13 @@ function CompletedReportsTablePanel({
 
       <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="lg" fullWidth>
         <DialogTitle className="no-print">
-          Official A4 Radiology Report — {viewReport?.report_id}
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <span>Official A4 Radiology Report — {viewReport?.report_id}</span>
+            <ReportFormatToggle paragraphMode={paragraphMode} onChange={setParagraphMode} />
+          </Stack>
         </DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
-          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
+          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} paragraphMode={paragraphMode} />}
         </DialogContent>
         <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
           {viewReport?.status === 'Finalized' && (
@@ -255,14 +260,14 @@ function CompletedReportsTablePanel({
               <Button
                 variant="outlined"
                 startIcon={<OpenInNewIcon />}
-                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport })}
+                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport, paragraphMode })}
               >
                 Open A4 PDF
               </Button>
               <Button
                 variant="outlined"
                 startIcon={<PictureAsPdfIcon />}
-                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport })}
+                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport, paragraphMode })}
               >
                 Download PDF
               </Button>

@@ -2,23 +2,29 @@
 
 import React, { useMemo } from 'react';
 import { Box, Typography } from '@mui/material';
-import { sanitizeRichHtml, stripHtmlToText } from '@/lib/utils/richText';
+import { convertToParagraphHtml, sanitizeRichHtml, stripHtmlToText } from '@/lib/utils/richText';
 
 /**
  * Safely renders clinical rich-text HTML (or legacy plain-text reports)
  * with consistent screen & print typography.
+ * When paragraphMode is true, removes lists/extra formatting and renders as a clean paragraph
+ * while keeping original simple and bold text.
  */
 export default function RichTextDisplay({
   content = '',
   emptyText = '—',
   bold = false,
+  paragraphMode = false,
   sx = {},
 }) {
   const { isEmpty, safeHtml } = useMemo(() => {
     const plain = stripHtmlToText(content);
     if (!plain) return { isEmpty: true, safeHtml: '' };
-    return { isEmpty: false, safeHtml: sanitizeRichHtml(content) };
-  }, [content]);
+    return {
+      isEmpty: false,
+      safeHtml: paragraphMode ? convertToParagraphHtml(content) : sanitizeRichHtml(content),
+    };
+  }, [content, paragraphMode]);
 
   if (isEmpty) {
     return (

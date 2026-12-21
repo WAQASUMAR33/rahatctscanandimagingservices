@@ -61,6 +61,7 @@ import SearchableMultiSelect from '@/components/SearchableMultiSelect';
 import OrderedTestsList from '@/components/OrderedTestsList';
 import PrintableReceipt from '@/components/PrintableReceipt';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import ReportFormatToggle, { useReportParagraphMode } from '@/components/ReportFormatToggle';
 import DeletePatientDialog from '@/components/DeletePatientDialog';
 import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/components/PatientFilterBar';
 import { useAuth } from '@/context/AuthContext';
@@ -1846,6 +1847,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   const [radiologistFilter, setRadiologistFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {
@@ -1864,7 +1866,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   const handlePrint = async (report) => {
     try {
       await api.post(`/reports/${report.id}/print`);
-      await printRadiologyReportPdf({ branding, report });
+      await printRadiologyReportPdf({ branding, report, paragraphMode });
       load();
     } catch (err) {
       setSnackbar({ open: true, message: err.response?.data?.message || 'Unable to log print.', severity: 'error' });
@@ -2042,9 +2044,14 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
       </Card>
 
       <Dialog open={Boolean(viewReport)} onClose={() => setViewReport(null)} maxWidth="lg" fullWidth>
-        <DialogTitle className="no-print">Official A4 Radiology Report — {viewReport?.report_id}</DialogTitle>
+        <DialogTitle className="no-print">
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <span>Official A4 Radiology Report — {viewReport?.report_id}</span>
+            <ReportFormatToggle paragraphMode={paragraphMode} onChange={setParagraphMode} />
+          </Stack>
+        </DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
-          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} />}
+          {viewReport && <PrintableRadiologyReport branding={branding} report={viewReport} paragraphMode={paragraphMode} />}
         </DialogContent>
         <DialogActions className="no-print" sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
           {viewReport?.status === 'Finalized' && (
@@ -2052,14 +2059,14 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
               <Button
                 variant="outlined"
                 startIcon={<OpenInNewIcon />}
-                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport })}
+                onClick={() => openRadiologyReportPdfTab({ branding, report: viewReport, paragraphMode })}
               >
                 Open A4 PDF
               </Button>
               <Button
                 variant="outlined"
                 startIcon={<PictureAsPdfIcon />}
-                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport })}
+                onClick={() => downloadRadiologyReportPdf({ branding, report: viewReport, paragraphMode })}
               >
                 Download PDF
               </Button>

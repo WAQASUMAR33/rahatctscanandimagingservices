@@ -1,6 +1,6 @@
 'use client';
 
-import { htmlToPdfBlocks, stripHtmlToText } from '@/lib/utils/richText';
+import { convertToParagraphRuns, htmlToPdfBlocks, stripHtmlToText } from '@/lib/utils/richText';
 import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
 
 const MONTHS = [
@@ -64,7 +64,7 @@ function loadLogoAsPng(logoUrl) {
   });
 }
 
-export async function generateRadiologyReportPdfDoc({ branding = {}, report = {} } = {}) {
+export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}, paragraphMode = false } = {}) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -278,8 +278,107 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     doc.text(String(text || ''), x, y);
   };
 
+  // Renders inline mixed simple + bold paragraph runs with exact A4 right-margin wrapping across page breaks
+  const renderParagraphRuns = (rawHtml, { indentX = marginX + 3, defaultBold = false } = {}) => {
+    const runs = convertToParagraphRuns(rawHtml);
+    if (runs.length === 0) return;
+
+    const maxW = Math.max(40, rightX - indentX - 1.5);
+    // Tokenize into alternating word / space tokens while keeping bold flag per token
+    const tokens = [];
+    for (const run of runs) {
+      const isBold = Boolean(run.bold || defaultBold);
+      const parts = String(run.text || '').split(/(\s+)/);
+      for (const part of parts) {
+        if (!part) continue;
+        tokens.push({ text: part, bold: isBold, isSpace: /^\s+$/.test(part) });
+      }
+    }
+
+    const lines = [];
+    let currentLine = [];
+    let currentW = 0;
+
+    const measureToken = (text, bold) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setFontSize(bodyFontSize);
+      return doc.getTextWidth(text);
+    };
+
+    const pushCurrentLine = () => {
+      // Trim trailing whitespace token
+      while (currentLine.length > 0 && currentLine[currentLine.length - 1].isSpace) {
+        currentLine.pop();
+      }
+      if (currentLine.length > 0) lines.push(currentLine);
+      currentLine = [];
+      currentW = 0;
+    };
+
+    for (const tok of tokens) {
+      if (tok.isSpace && currentLine.length === 0) continue;
+      const piece = tok.isSpace ? ' ' : tok.text;
+      const w = measureToken(piece, tok.bold);
+
+      if (currentLine.length > 0 && currentW + w > maxW) {
+        pushCurrentLine();
+        if (tok.isSpace) continue;
+      }
+
+      // If a single long unbreakable token exceeds maxW, split safely via jsPDF
+      if (currentLine.length === 0 && w > maxW && !tok.isSpace) {
+        doc.setFont('helvetica', tok.bold ? 'bold' : 'normal');
+        doc.setFontSize(bodyFontSize);
+        const chunks = doc.splitTextToSize(piece, maxW);
+        for (let c = 0; c < chunks.length; c += 1) {
+          const ch = chunks[c];
+          const cw = measureToken(ch, tok.bold);
+          if (c < chunks.length - 1) {
+            lines.push([{ text: ch, bold: tok.bold, width: cw, isSpace: false }]);
+          } else {
+            currentLine = [{ text: ch, bold: tok.bold, width: cw, isSpace: false }];
+            currentW = cw;
+          }
+        }
+        continue;
+      }
+
+      currentLine.push({ text: piece, bold: tok.bold, width: w, isSpace: tok.isSpace });
+      currentW += w;
+    }
+    pushCurrentLine();
+
+    for (let i = 0; i < lines.length; i += 1) {
+      if (i > 0) y += bodyLineStep;
+      ensureSpace(bodyLineStep + 1);
+      let cursorX = indentX;
+      // Merge adjacent same-bold segments on the same line for crisp kerning
+      const lineSegs = [];
+      for (const seg of lines[i]) {
+        const prev = lineSegs[lineSegs.length - 1];
+        if (prev && prev.bold === seg.bold) {
+          prev.text += seg.text;
+        } else {
+          lineSegs.push({ text: seg.text, bold: seg.bold });
+        }
+      }
+      for (const seg of lineSegs) {
+        doc.setFont('helvetica', seg.bold ? 'bold' : 'normal');
+        doc.setFontSize(bodyFontSize);
+        doc.setTextColor(0, 0, 0);
+        doc.text(seg.text, cursorX, y);
+        cursorX += doc.getTextWidth(seg.text);
+      }
+    }
+    y += bodyLineStep + bodyParaGap;
+  };
+
   // Helper to render structured rich-text blocks with strict A4 width wrapping & automatic page-break support
   const renderRichBlocks = (rawHtml, { indentX = marginX + 3, defaultBold = false } = {}) => {
+    if (paragraphMode) {
+      renderParagraphRuns(rawHtml, { indentX, defaultBold });
+      return;
+    }
     const blocks = htmlToPdfBlocks(rawHtml);
     if (blocks.length === 0) return;
 

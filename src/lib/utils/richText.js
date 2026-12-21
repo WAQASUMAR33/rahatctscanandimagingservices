@@ -115,6 +115,181 @@ export function htmlToPlainText(value = '') {
     .trim();
 }
 
+const LEADING_LIST_MARKER_RE =
+  /^[\s\u00A0\t]*(?:[•●○◦▪▫■□‣⁃–—*+]|-(?=\s)|(?:\(?\d+[.)])|(?:\(?[a-zA-Z]\)))[\s\u00A0\t]+/;
+
+function isBoldStyleAttr(attrs = '') {
+  const m = String(attrs).match(/\bfont-weight\s*:\s*([^;"']+)/i);
+  if (!m) return false;
+  const val = m[1].trim().toLowerCase();
+  if (val === 'bold' || val === 'bolder') return true;
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 600;
+}
+
+function stripLeadingMarkerFromRuns(runs = []) {
+  const out = [];
+  let stripped = false;
+  for (const run of runs) {
+    let txt = run.text;
+    if (!stripped) {
+      txt = txt.replace(/^[\s\u00A0\t]+/, '');
+      if (!txt) continue;
+      // Strip repeated leading bullet/number markers (e.g. "• 1. Text")
+      let prev;
+      do {
+        prev = txt;
+        txt = txt.replace(LEADING_LIST_MARKER_RE, '');
+      } while (txt !== prev);
+      stripped = true;
+    }
+    if (txt) out.push({ text: txt, bold: Boolean(run.bold) });
+  }
+  return out;
+}
+
+function mergeAdjacentRuns(runs = []) {
+  const merged = [];
+  for (const run of runs) {
+    if (!run?.text) continue;
+    const prev = merged[merged.length - 1];
+    if (prev && prev.bold === Boolean(run.bold)) {
+      prev.text += run.text;
+    } else {
+      merged.push({ text: run.text, bold: Boolean(run.bold) });
+    }
+  }
+  // Trim outer whitespace while keeping internal word spacing intact
+  while (merged.length > 0) {
+    merged[0].text = merged[0].text.replace(/^\s+/, '');
+    if (!merged[0].text) merged.shift();
+    else break;
+  }
+  while (merged.length > 0) {
+    const last = merged[merged.length - 1];
+    last.text = last.text.replace(/\s+$/, '');
+    if (!last.text) merged.pop();
+    else break;
+  }
+  return merged;
+}
+
+/**
+ * Converts any formatted rich HTML or plain-text list into clean paragraph runs:
+ * removes bulleted/numbered lists, extra styles, colors, and breaks, joining all items
+ * into a single flowing paragraph while preserving original simple & bold text.
+ */
+export function convertToParagraphRuns(value = '') {
+  if (!value || typeof value !== 'string') return [];
+  const raw = String(value).trim();
+  if (!raw) return [];
+
+  if (!isRichHtml(raw)) {
+    const lines = decodeHtmlEntities(raw)
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => {
+        let cleaned = line.trim();
+        let prev;
+        do {
+          prev = cleaned;
+          cleaned = cleaned.replace(LEADING_LIST_MARKER_RE, '');
+        } while (cleaned !== prev);
+        return cleaned.replace(/[ \t]+/g, ' ').trim();
+      })
+      .filter(Boolean);
+    const joined = lines.join(' ').replace(/\s+/g, ' ').trim();
+    return joined ? [{ text: joined, bold: false }] : [];
+  }
+
+  const clean = sanitizeRichHtml(raw);
+  // Split into block segments (each <li>, <p>, <div>, <h1-6>, <br>, <tr>, <blockquote> becomes a segment)
+  const segmented = clean
+    .replace(/<hr\s*\/?>/gi, '\n[[SEG]]\n')
+    .replace(/<br\s*\/?>/gi, '\n[[SEG]]\n')
+    .replace(/<\/?(ul|ol|table|thead|tbody)[^>]*>/gi, '\n[[SEG]]\n')
+    .replace(/<(li|p|div|blockquote|tr)[^>]*>/gi, '\n[[SEG]]\n')
+    .replace(/<\/(li|p|div|blockquote|tr)>/gi, '\n[[SEG]]\n')
+    .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _lvl, inner) => `\n[[SEG]]\n<strong>${inner}</strong>\n[[SEG]]\n`);
+
+  const rawSegments = segmented.split('[[SEG]]');
+  const allRuns = [];
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
+
+  for (const seg of rawSegments) {
+    if (!seg || !seg.trim()) continue;
+    const segRuns = [];
+    const boldStack = [];
+    let boldDepth = 0;
+    let lastIdx = 0;
+    let match;
+    tagRe.lastIndex = 0;
+
+    while ((match = tagRe.exec(seg)) !== null) {
+      if (match.index > lastIdx) {
+        const chunk = decodeHtmlEntities(seg.slice(lastIdx, match.index)).replace(/[\r\n\t]+/g, ' ');
+        if (chunk) {
+          segRuns.push({ text: chunk, bold: boldDepth > 0 });
+        }
+      }
+      const isClosing = match[1] === '/';
+      const tag = match[2].toLowerCase();
+      const attrs = match[3] || '';
+
+      if (!isClosing) {
+        const isBoldTag = tag === 'strong' || tag === 'b' || (tag === 'span' && isBoldStyleAttr(attrs));
+        if (tag !== 'br' && tag !== 'hr') {
+          boldStack.push({ tag, isBold: isBoldTag });
+          if (isBoldTag) boldDepth += 1;
+        }
+      } else {
+        for (let i = boldStack.length - 1; i >= 0; i -= 1) {
+          if (boldStack[i].tag === tag) {
+            const removed = boldStack.splice(i, 1)[0];
+            if (removed.isBold) boldDepth = Math.max(0, boldDepth - 1);
+            break;
+          }
+        }
+      }
+      lastIdx = tagRe.lastIndex;
+    }
+
+    if (lastIdx < seg.length) {
+      const tail = decodeHtmlEntities(seg.slice(lastIdx)).replace(/[\r\n\t]+/g, ' ');
+      if (tail) {
+        segRuns.push({ text: tail, bold: boldDepth > 0 });
+      }
+    }
+
+    // Collapse internal multiple spaces per run & strip leading bullet/number markers from each segment
+    const normalizedSegRuns = segRuns
+      .map((r) => ({ text: r.text.replace(/\s+/g, ' '), bold: r.bold }))
+      .filter((r) => r.text.length > 0);
+    const cleanedSegRuns = mergeAdjacentRuns(stripLeadingMarkerFromRuns(normalizedSegRuns));
+    if (cleanedSegRuns.length === 0) continue;
+
+    if (allRuns.length > 0) {
+      allRuns.push({ text: ' ', bold: false });
+    }
+    allRuns.push(...cleanedSegRuns);
+  }
+
+  return mergeAdjacentRuns(allRuns);
+}
+
+/**
+ * Converts formatted rich HTML or plain-text lists into a single clean HTML paragraph
+ * preserving only simple text and <strong> bold text.
+ */
+export function convertToParagraphHtml(value = '') {
+  const runs = convertToParagraphRuns(value);
+  if (runs.length === 0) return '';
+  const inner = runs
+    .map((r) => (r.bold ? `<strong>${escapeHtml(r.text)}</strong>` : escapeHtml(r.text)))
+    .join('');
+  return `<p>${inner}</p>`;
+}
+
 function sanitizeStyleValue(styleStr = '') {
   const safeParts = [];
   const declarations = String(styleStr).split(';');

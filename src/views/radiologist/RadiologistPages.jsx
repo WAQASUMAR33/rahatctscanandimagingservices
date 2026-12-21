@@ -75,6 +75,7 @@ import PatientFilterBar, { buildUniqueOptions, filterPatientRecords } from '@/co
 import RichTextEditor from '@/components/RichTextEditor';
 import RadiantDicomViewer from '@/components/RadiantDicomViewer';
 import PrintableRadiologyReport from '@/components/PrintableRadiologyReport';
+import ReportFormatToggle, { useReportParagraphMode } from '@/components/ReportFormatToggle';
 
 const Cornerstone3DViewer = dynamic(() => import('@/components/Cornerstone3DViewer'), {
   ssr: false,
@@ -123,12 +124,13 @@ const DEFAULT_TECHNIQUE =
 function RadiologyReportPreviewDialog({ open, onClose, report, isDraft = false }) {
   const { branding } = useBranding();
   const [busyPdf, setBusyPdf] = useState(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
 
   const runPdf = async (fn) => {
     if (!report) return;
     setBusyPdf(true);
     try {
-      await fn({ branding, report });
+      await fn({ branding, report, paragraphMode });
     } finally {
       setBusyPdf(false);
     }
@@ -146,7 +148,10 @@ function RadiologyReportPreviewDialog({ open, onClose, report, isDraft = false }
               {report?.patient_name || 'Patient'} · {report?.order_id || '—'} · Exact layout as printed &amp; released to Reception
             </Typography>
           </Box>
-          <StatusChip status={report?.status || (isDraft ? 'Draft' : 'Finalized')} />
+          <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
+            <ReportFormatToggle paragraphMode={paragraphMode} onChange={setParagraphMode} />
+            <StatusChip status={report?.status || (isDraft ? 'Draft' : 'Finalized')} />
+          </Stack>
         </Stack>
       </DialogTitle>
       <DialogContent dividers sx={{ bgcolor: '#f1f5f9', p: { xs: 1.5, sm: 3 } }}>
@@ -155,7 +160,7 @@ function RadiologyReportPreviewDialog({ open, onClose, report, isDraft = false }
             <strong>Live Draft Preview:</strong> Review your formatting, headings, and impression below before saving or finalizing the report.
           </Alert>
         )}
-        {report && <PrintableRadiologyReport branding={branding} report={report} />}
+        {report && <PrintableRadiologyReport branding={branding} report={report} paragraphMode={paragraphMode} />}
       </DialogContent>
       <DialogActions sx={{ px: 2.5, py: 1.5, flexWrap: 'wrap', gap: 1 }}>
         <Button
