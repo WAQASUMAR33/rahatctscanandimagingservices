@@ -1147,6 +1147,8 @@ function AutoParallelPrefetchPanel({
 }
 
 export function RadiologistQueuePage({ mode = 'queue' }) {
+  const router = useRouter();
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [archives, setArchives] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1158,7 +1160,66 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const [dateTo, setDateTo] = useState('');
   const [autoPrefetch, setAutoPrefetch] = useState(true);
   const [prefetchSnap, setPrefetchSnap] = useState(() => studyPrefetchManager.getSnapshot());
+  const [menuAnchorEl, setMenuAnchorEl] = useState(null);
+  const [menuOrder, setMenuOrder] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState(null);
   const radiant = useRadiantLauncher();
+
+  const handleOpenActionsMenu = (event, orderRow) => {
+    setMenuAnchorEl(event.currentTarget);
+    setMenuOrder(orderRow);
+  };
+
+  const handleCloseActionsMenu = () => {
+    setMenuAnchorEl(null);
+    setMenuOrder(null);
+  };
+
+  const handlePreviewOrderReport = async (orderRow) => {
+    if (!orderRow) return;
+    setLoadingPreviewId(orderRow.id);
+    try {
+      const res = await api.get(`/reports/by-order/${orderRow.id}`);
+      const rep = res.data?.report || null;
+      if (rep) {
+        setPreviewReport(rep);
+      } else {
+        setPreviewReport({
+          report_id: 'DRAFT-PREVIEW',
+          status: orderRow.report_status || 'Draft',
+          order_id: orderRow.order_id || '',
+          receipt_number: orderRow.receipt_number || '',
+          accession_number: orderRow.accession_number || '',
+          patient_id: orderRow.patient_id || '',
+          patient_name: orderRow.patient_name || '',
+          guardian_relation: orderRow.guardian_relation || '',
+          guardian_name: orderRow.guardian_name || '',
+          age: orderRow.age || '',
+          gender: orderRow.gender || '',
+          phone: orderRow.phone || '',
+          cnic_or_id: orderRow.cnic_or_id || '',
+          address: orderRow.address || '',
+          referred_by: orderRow.referred_by || '',
+          clinical_history: orderRow.clinical_history || '',
+          clinical_indication: orderRow.clinical_history || '',
+          test_id_snapshot: orderRow.test_id_snapshot || '',
+          test_title_snapshot: orderRow.test_title_snapshot || '',
+          ordered_tests: orderRow.ordered_tests || [],
+          radiologist_name: user?.full_name || 'Consultant Radiologist',
+          technique: DEFAULT_TECHNIQUE,
+          findings: '',
+          impression: '',
+          recommendations: '',
+          updated_at: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      setLoadError(err?.response?.data?.message || 'Failed to load report preview.');
+    } finally {
+      setLoadingPreviewId(null);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -1287,7 +1348,7 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const titles = {
     assigned: [
       'Assigned Patients (DICOM Done)',
-      'Assigned patients with DICOM Done status — open studies in RadiAnt or download DICOM ZIP archives (excludes finalized reports)',
+      'Assigned patients with DICOM Done status — preview/edit reports, open in RadiAnt, or download DICOM ZIP (excludes finalized reports)',
     ],
     ready: ['Images Ready for Review', 'Studies whose CT images have been verified by Technologists'],
     queue: ['Radiology Reporting Queue', 'Review associated Hitachi CT imaging studies and author reports'],
@@ -1301,6 +1362,15 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
       selectGetters: { status: (o) => o.report_status || o.scan_status },
     }
   );
+
+  const menuStudyId = menuOrder?.study_db_id ? Number(menuOrder.study_db_id) : null;
+  const menuCacheSt = menuStudyId ? prefetchSnap.byStudyId?.[menuStudyId] : null;
+  const menuIsCached = menuCacheSt?.status === 'ready';
+  const menuIsDownloading = menuCacheSt?.status === 'fetching' || menuCacheSt?.status === 'downloading';
+  const menuDlPct =
+    menuIsDownloading && menuCacheSt?.total > 0
+      ? Math.min(100, Math.round(((menuCacheSt.completed || 0) / menuCacheSt.total) * 100))
+      : null;
 
   return (
     <Box>
@@ -1412,10 +1482,13 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                           <Skeleton animation="wave" variant="rectangular" width={88} height={22} sx={{ borderRadius: 0 }} />
                         </TableCell>
                         <TableCell align="right">
-                          <Stack direction="row" spacing={1} justifyContent="flex-end">
-                            <Skeleton animation="wave" variant="rectangular" width={126} height={30} sx={{ borderRadius: 0 }} />
-                            <Skeleton animation="wave" variant="rectangular" width={118} height={30} sx={{ borderRadius: 0 }} />
-                          </Stack>
+                          <Skeleton
+                            animation="wave"
+                            variant="rectangular"
+                            width={106}
+                            height={30}
+                            sx={{ borderRadius: 0, ml: 'auto' }}
+                          />
                         </TableCell>
                       </TableRow>
                     ))
@@ -1429,6 +1502,8 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                         isActive && cacheSt?.total > 0
                           ? Math.min(100, Math.round(((cacheSt.completed || 0) / cacheSt.total) * 100))
                           : null;
+                      const isLaunchingRadiant = Boolean(studyId) && radiant.launchingStudyId === studyId;
+                      const isLoadingPreview = loadingPreviewId === o.id;
 
                       return (
                         <TableRow key={`${o.id}-${o.study_db_id || 'none'}`} hover>
@@ -1475,62 +1550,25 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
                           </TableCell>
                           <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
                           <TableCell align="right">
-                            <Stack direction="row" spacing={1} justifyContent="flex-end">
-                              {o.study_db_id && (
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  startIcon={<OpenInNewIcon />}
-                                  disabled={radiant.launchingStudyId === o.study_db_id}
-                                  onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
-                                  sx={{ borderRadius: 0 }}
-                                >
-                                  {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
-                                </Button>
-                              )}
-                              <Tooltip
-                                title={
-                                  !o.study_db_id
-                                    ? 'Awaiting CT scan images for this patient'
-                                    : isReady
-                                      ? `Pre-downloaded (${formatBytes(cacheSt.totalBytes || 0)}) — click to save ZIP instantly`
-                                      : isActive
-                                        ? cacheSt.willAutoSave
-                                          ? 'Downloading in background — ZIP will save automatically at 100%'
-                                          : 'Already pre-downloading — click to save automatically once complete'
-                                        : 'Download full DICOM study as ZIP archive'
-                                }
-                              >
-                                <span>
-                                  <Button
-                                    size="small"
-                                    variant="contained"
-                                    color={isReady ? 'success' : 'primary'}
-                                    startIcon={isReady ? <BoltIcon /> : <DownloadIcon />}
-                                    disabled={!o.study_db_id}
-                                    onClick={() =>
-                                      studyPrefetchManager.downloadOrSaveStudy(
-                                        o.study_db_id,
-                                        `${o.patient_name} (${o.order_id})`
-                                      )
-                                    }
-                                    sx={{ borderRadius: 0 }}
-                                  >
-                                    {isReady
-                                      ? 'Instant ZIP'
-                                      : isActive
-                                        ? cacheSt.willAutoSave
-                                          ? dlPct !== null
-                                            ? `Saving ${dlPct}%`
-                                            : 'Preparing...'
-                                          : dlPct !== null
-                                            ? `ZIP ${dlPct}%`
-                                            : 'Preparing...'
-                                        : 'Download ZIP'}
-                                  </Button>
-                                </span>
-                              </Tooltip>
-                            </Stack>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              color={isActive && cacheSt?.willAutoSave ? 'info' : 'primary'}
+                              endIcon={<KeyboardArrowDownIcon />}
+                              disabled={isLoadingPreview}
+                              onClick={(e) => handleOpenActionsMenu(e, o)}
+                              sx={{ borderRadius: 0, fontWeight: 700, whiteSpace: 'nowrap' }}
+                            >
+                              {isLoadingPreview
+                                ? 'Loading...'
+                                : isLaunchingRadiant
+                                  ? 'Opening...'
+                                  : isActive && cacheSt?.willAutoSave
+                                    ? dlPct !== null
+                                      ? `Saving ${dlPct}%`
+                                      : 'Preparing...'
+                                    : 'Actions'}
+                            </Button>
                           </TableCell>
                         </TableRow>
                       );
@@ -1543,6 +1581,121 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
           </TableContainer>
         </CardContent>
       </Card>
+
+      {/* Single Compact Actions Dropdown Menu (Matches Finalized Reports) */}
+      <Menu
+        anchorEl={menuAnchorEl}
+        open={Boolean(menuAnchorEl && menuOrder)}
+        onClose={handleCloseActionsMenu}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        PaperProps={{ sx: { borderRadius: 0, minWidth: 235, border: '1px solid #cbd5e1' } }}
+      >
+        <MenuItem
+          onClick={() => {
+            const target = menuOrder;
+            handleCloseActionsMenu();
+            if (target) handlePreviewOrderReport(target);
+          }}
+        >
+          <ListItemIcon><PreviewIcon fontSize="small" color="primary" /></ListItemIcon>
+          <ListItemText
+            primary="Preview Report"
+            secondary="Official A4 preview, PDF & print"
+            primaryTypographyProps={{ variant: 'body2', fontWeight: 600 }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
+
+        <MenuItem
+          onClick={() => {
+            const orderId = menuOrder?.id;
+            handleCloseActionsMenu();
+            if (orderId) router.push(`/radiologist/report-editor?orderId=${orderId}`);
+          }}
+        >
+          <ListItemIcon><EditNoteIcon fontSize="small" color="primary" /></ListItemIcon>
+          <ListItemText
+            primary={menuOrder?.report_status === 'Draft' ? 'Continue Draft' : 'Edit Report'}
+            secondary="Open in Radiology Report Editor"
+            primaryTypographyProps={{ variant: 'body2', fontWeight: 600 }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
+
+        <Divider sx={{ my: 0.5 }} />
+
+        <MenuItem
+          disabled={!menuStudyId || radiant.launchingStudyId === menuStudyId}
+          onClick={() => {
+            const sid = menuStudyId;
+            const label = menuOrder ? `${menuOrder.patient_name} (${menuOrder.order_id})` : '';
+            handleCloseActionsMenu();
+            if (sid) radiant.openInRadiant(sid, label);
+          }}
+        >
+          <ListItemIcon><OpenInNewIcon fontSize="small" color="primary" /></ListItemIcon>
+          <ListItemText
+            primary="Open in RadiAnt"
+            secondary={
+              !menuStudyId
+                ? 'Awaiting CT scan images'
+                : 'Reuses local PC cache (no re-download)'
+            }
+            primaryTypographyProps={{ variant: 'body2', fontWeight: 600 }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
+
+        <MenuItem
+          disabled={!menuStudyId}
+          onClick={() => {
+            const sid = menuStudyId;
+            const label = menuOrder ? `${menuOrder.patient_name} (${menuOrder.order_id})` : '';
+            handleCloseActionsMenu();
+            if (sid) studyPrefetchManager.downloadOrSaveStudy(sid, label);
+          }}
+        >
+          <ListItemIcon>
+            {menuIsCached ? (
+              <BoltIcon fontSize="small" color="success" />
+            ) : (
+              <DownloadIcon fontSize="small" color="primary" />
+            )}
+          </ListItemIcon>
+          <ListItemText
+            primary={
+              menuIsCached
+                ? 'Instant DICOM ZIP'
+                : menuIsDownloading
+                  ? menuDlPct !== null
+                    ? `Downloading ZIP (${menuDlPct}%)`
+                    : 'Preparing DICOM ZIP...'
+                  : 'Download DICOM ZIP'
+            }
+            secondary={
+              !menuStudyId
+                ? 'Awaiting CT scan images'
+                : menuIsCached
+                  ? `Cached locally (${formatBytes(menuCacheSt?.totalBytes || 0)})`
+                  : 'Stores locally for instant reopen'
+            }
+            primaryTypographyProps={{
+              variant: 'body2',
+              fontWeight: 600,
+              color: menuIsCached ? 'success.main' : 'text.primary',
+            }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
+      </Menu>
+
+      <RadiologyReportPreviewDialog
+        open={Boolean(previewReport)}
+        onClose={() => setPreviewReport(null)}
+        isDraft={previewReport?.status !== 'Finalized'}
+        report={previewReport}
+      />
     </Box>
   );
 }
