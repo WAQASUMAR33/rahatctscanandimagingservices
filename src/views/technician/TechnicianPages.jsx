@@ -80,7 +80,7 @@ function CompletedReportsTablePanel({
   const [dateTo, setDateTo] = useState('');
   const [viewReport, setViewReport] = useState(null);
   const [printingId, setPrintingId] = useState(null);
-  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(true);
 
   const filteredReports = filterPatientRecords(
     reports,

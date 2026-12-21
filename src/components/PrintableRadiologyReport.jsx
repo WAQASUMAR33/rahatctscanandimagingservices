@@ -11,7 +11,7 @@ import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
  * Official A4 Radiology Diagnostic Report Preview matching the A4 PDF report 1-to-1.
  * Pulls live hospital branding from Admin Branding Settings.
  */
-export default function PrintableRadiologyReport({ branding = {}, report = {}, paragraphMode = false }) {
+export default function PrintableRadiologyReport({ branding = {}, report = {}, paragraphMode = true }) {
   const hospitalName = (branding.hospital_name || 'Rahat CT Scan & Imaging Services').trim();
   const phones = [branding.phone_primary, branding.phone_secondary].filter(Boolean).join('  |  ');
   const emailWeb = [branding.email, branding.website].filter(Boolean).join('  |  ');

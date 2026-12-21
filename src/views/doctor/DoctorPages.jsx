@@ -429,7 +429,7 @@ export function DoctorTestReportsPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [viewReport, setViewReport] = useState(null);
-  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(true);
 
   const load = useCallback(async () => {
     const [rRes, bRes] = await Promise.all([

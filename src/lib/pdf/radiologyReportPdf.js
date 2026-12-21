@@ -64,7 +64,7 @@ function loadLogoAsPng(logoUrl) {
   });
 }
 
-export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}, paragraphMode = false } = {}) {
+export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}, paragraphMode = true } = {}) {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',

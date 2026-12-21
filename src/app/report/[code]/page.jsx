@@ -60,7 +60,7 @@ export default function PublicQrReportPage() {
   const [data, setData] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [busyPdf, setBusyPdf] = useState(false);
-  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(true);
 
   const loadStatus = useCallback(async () => {
     if (!code) {

@@ -1847,7 +1847,7 @@ export function ReceptionReportsPage({ mode = 'ready' }) {
   const [radiologistFilter, setRadiologistFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(true);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   const load = useCallback(async () => {

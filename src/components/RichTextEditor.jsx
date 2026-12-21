@@ -39,7 +39,15 @@ import MicIcon from '@mui/icons-material/Mic';
 import MicOffIcon from '@mui/icons-material/MicOff';
 import TuneIcon from '@mui/icons-material/Tune';
 import NotesIcon from '@mui/icons-material/Notes';
-import { htmlToPlainText, isRichHtml, sanitizeRichHtml, stripHtmlToText, toEditorHtml } from '@/lib/utils/richText';
+import {
+  containsListFormatting,
+  convertToParagraphHtml,
+  htmlToPlainText,
+  isRichHtml,
+  sanitizeRichHtml,
+  stripHtmlToText,
+  toEditorHtml,
+} from '@/lib/utils/richText';
 
 /**
  * Translates spoken clinical dictation phrases into clean punctuation/line breaks.
@@ -294,15 +302,38 @@ export default function RichTextEditor({
   const handlePaste = (e) => {
     if (disabled) return;
     e.preventDefault();
-    const htmlData = e.clipboardData?.getData('text/html');
+    const htmlData = e.clipboardData?.getData('text/html') || '';
     const textData = e.clipboardData?.getData('text/plain') || '';
-    const safeHtml = htmlData ? sanitizeRichHtml(htmlData) : toEditorHtml(textData);
+    const source = htmlData || textData;
+    const isList = containsListFormatting(source);
+    const safeHtml = isList
+      ? convertToParagraphHtml(source)
+      : htmlData
+        ? sanitizeRichHtml(htmlData)
+        : toEditorHtml(textData);
     if (safeHtml) {
       document.execCommand('insertHTML', false, safeHtml);
       emitChange();
       refreshActiveFormats();
     }
   };
+
+  const handleConvertCurrentToParagraph = useCallback(() => {
+    if (disabled) return;
+    if (isPlainMode) {
+      const converted = htmlToPlainText(convertToParagraphHtml(plainDisplayValue));
+      lastEmittedRef.current = converted;
+      onChange?.(converted);
+      return;
+    }
+    const el = editorRef.current;
+    if (!el) return;
+    const convertedHtml = convertToParagraphHtml(el.innerHTML);
+    el.innerHTML = convertedHtml;
+    el.focus();
+    emitChange();
+    refreshActiveFormats();
+  }, [disabled, emitChange, isPlainMode, onChange, plainDisplayValue, refreshActiveFormats]);
 
   const insertDictatedChunk = useCallback(
     (rawTranscript) => {
@@ -758,6 +789,34 @@ export default function RichTextEditor({
                 </Tooltip>
               </>
             )}
+
+            {/* 1-Click Convert List to Clean Paragraph (keeps simple + bold text) */}
+            <Tooltip title="Remove bullets/lists and convert into a single clean paragraph (keeps original simple & bold text)" arrow>
+              <span>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<NotesIcon sx={{ fontSize: 15 }} />}
+                  disabled={plainStats.isEmpty}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleConvertCurrentToParagraph}
+                  sx={{
+                    borderRadius: 0,
+                    py: 0.25,
+                    px: 0.9,
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    borderColor: '#cbd5e1',
+                    color: '#0f172a',
+                    minWidth: 'auto',
+                    '&:hover': { borderColor: '#0b5574', color: '#0b5574', bgcolor: 'rgba(11,85,116,0.06)' },
+                  }}
+                >
+                  To Paragraph
+                </Button>
+              </span>
+            </Tooltip>
 
             {/* Rich Text / Plain Text Switcher */}
             {allowPlainText && (

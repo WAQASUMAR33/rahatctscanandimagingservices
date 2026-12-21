@@ -124,7 +124,7 @@ const DEFAULT_TECHNIQUE =
 function RadiologyReportPreviewDialog({ open, onClose, report, isDraft = false }) {
   const { branding } = useBranding();
   const [busyPdf, setBusyPdf] = useState(false);
-  const [paragraphMode, setParagraphMode] = useReportParagraphMode(false);
+  const [paragraphMode, setParagraphMode] = useReportParagraphMode(true);
 
   const runPdf = async (fn) => {
     if (!report) return;

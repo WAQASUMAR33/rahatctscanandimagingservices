@@ -116,34 +116,57 @@ export function htmlToPlainText(value = '') {
 }
 
 const LEADING_LIST_MARKER_RE =
-  /^[\s\u00A0\t]*(?:[•●○◦▪▫■□‣⁃–—*+]|-(?=\s)|(?:\(?\d+[.)])|(?:\(?[a-zA-Z]\)))[\s\u00A0\t]+/;
+  /^[\s\u00A0\t]*(?:[·∙•●○◦▪▫■□‣⁃–—*+➢➣➤➔►▸▹✓✔\uF000-\uF0FF]|-(?=\s)|(?:\(?\d+[.)])|(?:\(?[a-zA-Z]\)))[\s\u00A0\t]+/;
 
-function isBoldStyleAttr(attrs = '') {
+const STANDALONE_BULLET_LINE_RE =
+  /^[\s\u00A0\t]*[·∙•●○◦▪▫■□‣⁃–—*+➢➣➤➔►▸▹✓✔\uF000-\uF0FF]+[\s\u00A0\t]*$/;
+
+// Word sub-bullets sometimes paste as lowercase "o" followed by 2+ spaces or a tab (e.g. "o   Findings...")
+const WORD_O_BULLET_RE = /^[\s\u00A0\t]*o(?:[\t]|[\s\u00A0]{2,})/;
+
+function getFontWeightFromAttrs(attrs = '') {
   const m = String(attrs).match(/\bfont-weight\s*:\s*([^;"']+)/i);
-  if (!m) return false;
+  if (!m) return null;
   const val = m[1].trim().toLowerCase();
-  if (val === 'bold' || val === 'bolder') return true;
+  if (val === 'bold' || val === 'bolder') return 'bold';
+  if (val === 'normal' || val === 'lighter') return 'normal';
   const num = Number(val);
-  return Number.isFinite(num) && num >= 600;
+  if (Number.isFinite(num)) return num >= 600 ? 'bold' : 'normal';
+  return null;
+}
+
+function stripLeadingListMarkersFromText(str = '') {
+  let out = String(str || '').replace(/^[\s\u00A0\t]+/, '');
+  if (!out) return '';
+  if (STANDALONE_BULLET_LINE_RE.test(out)) return '';
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(LEADING_LIST_MARKER_RE, '').replace(WORD_O_BULLET_RE, '');
+  } while (out !== prev);
+  return out;
 }
 
 function stripLeadingMarkerFromRuns(runs = []) {
+  if (!runs || runs.length === 0) return [];
+  const combined = runs.map((r) => r.text).join('');
+  const cleaned = stripLeadingListMarkersFromText(combined);
+  if (!cleaned) return [];
+  const stripCount = combined.length - cleaned.length;
+  if (stripCount <= 0) return runs;
+
   const out = [];
-  let stripped = false;
+  let remaining = stripCount;
   for (const run of runs) {
-    let txt = run.text;
-    if (!stripped) {
-      txt = txt.replace(/^[\s\u00A0\t]+/, '');
-      if (!txt) continue;
-      // Strip repeated leading bullet/number markers (e.g. "• 1. Text")
-      let prev;
-      do {
-        prev = txt;
-        txt = txt.replace(LEADING_LIST_MARKER_RE, '');
-      } while (txt !== prev);
-      stripped = true;
+    if (remaining >= run.text.length) {
+      remaining -= run.text.length;
+      continue;
     }
-    if (txt) out.push({ text: txt, bold: Boolean(run.bold) });
+    const sliced = remaining > 0 ? run.text.slice(remaining) : run.text;
+    remaining = 0;
+    if (sliced) {
+      out.push({ text: sliced, bold: Boolean(run.bold) });
+    }
   }
   return out;
 }
@@ -175,9 +198,30 @@ function mergeAdjacentRuns(runs = []) {
 }
 
 /**
+ * Returns true if the HTML or plain text looks like a bulleted or numbered list
+ * (e.g., <ul>, <ol>, Word MsoListParagraph, or lines starting with bullet/number markers).
+ */
+export function containsListFormatting(htmlOrText = '') {
+  if (!htmlOrText || typeof htmlOrText !== 'string') return false;
+  if (/<(ul|ol|li)\b/i.test(htmlOrText) || /MsoListParagraph/i.test(htmlOrText)) {
+    return true;
+  }
+  const plain = htmlToPlainText(htmlOrText);
+  const lines = plain
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  const bulletLines = lines.filter(
+    (l) => LEADING_LIST_MARKER_RE.test(l) || WORD_O_BULLET_RE.test(l)
+  );
+  return bulletLines.length >= 1;
+}
+
+/**
  * Converts any formatted rich HTML or plain-text list into clean paragraph runs:
- * removes bulleted/numbered lists, extra styles, colors, and breaks, joining all items
- * into a single flowing paragraph while preserving original simple & bold text.
+ * removes bulleted/numbered lists (including Word middle-dot · bullets), extra styles, colors, and breaks,
+ * joining all items into a single flowing paragraph while preserving original simple & bold text.
  */
 export function convertToParagraphRuns(value = '') {
   if (!value || typeof value !== 'string') return [];
@@ -188,39 +232,40 @@ export function convertToParagraphRuns(value = '') {
     const lines = decodeHtmlEntities(raw)
       .replace(/\r\n?/g, '\n')
       .split('\n')
-      .map((line) => {
-        let cleaned = line.trim();
-        let prev;
-        do {
-          prev = cleaned;
-          cleaned = cleaned.replace(LEADING_LIST_MARKER_RE, '');
-        } while (cleaned !== prev);
-        return cleaned.replace(/[ \t]+/g, ' ').trim();
-      })
+      .map((line) => stripLeadingListMarkersFromText(line).replace(/[ \t]+/g, ' ').trim())
       .filter(Boolean);
     const joined = lines.join(' ').replace(/\s+/g, ' ').trim();
     return joined ? [{ text: joined, bold: false }] : [];
   }
 
   const clean = sanitizeRichHtml(raw);
-  // Split into block segments (each <li>, <p>, <div>, <h1-6>, <br>, <tr>, <blockquote> becomes a segment)
+  // Split into block segments (each <li>, <p>, <div>, <br>, <tr>, <blockquote> becomes a segment).
+  // Keep <h1>-<h6> inline-style weight aware instead of blindly forcing nested <p> blocks bold.
   const segmented = clean
     .replace(/<hr\s*\/?>/gi, '\n[[SEG]]\n')
     .replace(/<br\s*\/?>/gi, '\n[[SEG]]\n')
     .replace(/<\/?(ul|ol|table|thead|tbody)[^>]*>/gi, '\n[[SEG]]\n')
     .replace(/<(li|p|div|blockquote|tr)[^>]*>/gi, '\n[[SEG]]\n')
     .replace(/<\/(li|p|div|blockquote|tr)>/gi, '\n[[SEG]]\n')
-    .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _lvl, inner) => `\n[[SEG]]\n<strong>${inner}</strong>\n[[SEG]]\n`);
+    .replace(/<h[1-6][^>]*>/gi, '\n[[SEG]]\n')
+    .replace(/<\/h[1-6]>/gi, '\n[[SEG]]\n');
 
   const rawSegments = segmented.split('[[SEG]]');
   const allRuns = [];
   const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
 
+  const isStackBold = (stack) => {
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (stack[i].weight === 'bold') return true;
+      if (stack[i].weight === 'normal') return false;
+    }
+    return false;
+  };
+
   for (const seg of rawSegments) {
     if (!seg || !seg.trim()) continue;
     const segRuns = [];
-    const boldStack = [];
-    let boldDepth = 0;
+    const styleStack = [];
     let lastIdx = 0;
     let match;
     tagRe.lastIndex = 0;
@@ -229,7 +274,7 @@ export function convertToParagraphRuns(value = '') {
       if (match.index > lastIdx) {
         const chunk = decodeHtmlEntities(seg.slice(lastIdx, match.index)).replace(/[\r\n\t]+/g, ' ');
         if (chunk) {
-          segRuns.push({ text: chunk, bold: boldDepth > 0 });
+          segRuns.push({ text: chunk, bold: isStackBold(styleStack) });
         }
       }
       const isClosing = match[1] === '/';
@@ -237,16 +282,17 @@ export function convertToParagraphRuns(value = '') {
       const attrs = match[3] || '';
 
       if (!isClosing) {
-        const isBoldTag = tag === 'strong' || tag === 'b' || (tag === 'span' && isBoldStyleAttr(attrs));
         if (tag !== 'br' && tag !== 'hr') {
-          boldStack.push({ tag, isBold: isBoldTag });
-          if (isBoldTag) boldDepth += 1;
+          let weight = getFontWeightFromAttrs(attrs);
+          if (!weight && (tag === 'strong' || tag === 'b')) {
+            weight = 'bold';
+          }
+          styleStack.push({ tag, weight });
         }
       } else {
-        for (let i = boldStack.length - 1; i >= 0; i -= 1) {
-          if (boldStack[i].tag === tag) {
-            const removed = boldStack.splice(i, 1)[0];
-            if (removed.isBold) boldDepth = Math.max(0, boldDepth - 1);
+        for (let i = styleStack.length - 1; i >= 0; i -= 1) {
+          if (styleStack[i].tag === tag) {
+            styleStack.splice(i, 1);
             break;
           }
         }
@@ -257,13 +303,13 @@ export function convertToParagraphRuns(value = '') {
     if (lastIdx < seg.length) {
       const tail = decodeHtmlEntities(seg.slice(lastIdx)).replace(/[\r\n\t]+/g, ' ');
       if (tail) {
-        segRuns.push({ text: tail, bold: boldDepth > 0 });
+        segRuns.push({ text: tail, bold: isStackBold(styleStack) });
       }
     }
 
-    // Collapse internal multiple spaces per run & strip leading bullet/number markers from each segment
+    // Collapse internal multiple spaces per run & strip leading bullet/number markers across run boundaries
     const normalizedSegRuns = segRuns
-      .map((r) => ({ text: r.text.replace(/\s+/g, ' '), bold: r.bold }))
+      .map((r) => ({ text: r.text.replace(/[ \u00A0]+/g, ' '), bold: r.bold }))
       .filter((r) => r.text.length > 0);
     const cleanedSegRuns = mergeAdjacentRuns(stripLeadingMarkerFromRuns(normalizedSegRuns));
     if (cleanedSegRuns.length === 0) continue;

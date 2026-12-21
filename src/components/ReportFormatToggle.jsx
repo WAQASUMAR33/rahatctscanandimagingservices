@@ -5,9 +5,9 @@ import { Box, Button, Tooltip } from '@mui/material';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import NotesIcon from '@mui/icons-material/Notes';
 
-const STORAGE_KEY = 'rahat_report_paragraph_mode';
+const STORAGE_KEY = 'rahat_report_paragraph_mode_v2';
 
-export function useReportParagraphMode(defaultValue = false) {
+export function useReportParagraphMode(defaultValue = true) {
   const [paragraphMode, setParagraphModeState] = useState(defaultValue);
 
   useEffect(() => {
