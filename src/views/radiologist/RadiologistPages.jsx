@@ -1378,6 +1378,8 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
           findings: '',
           impression: '',
           recommendations: '',
+          scan_completed_at: orderRow.scan_completed_at || null,
+          order_created_at: orderRow.created_at || null,
           updated_at: new Date().toISOString(),
         });
       }
@@ -2275,6 +2277,8 @@ export function ReportEditorPage() {
         findings: form.findings,
         impression: form.impression,
         recommendations: form.recommendations,
+        scan_completed_at: existingReport?.scan_completed_at || selectedOrder.scan_completed_at || null,
+        order_created_at: existingReport?.order_created_at || selectedOrder.created_at || null,
         finalized_at: existingReport?.finalized_at || null,
         updated_at: existingReport?.updated_at || new Date().toISOString(),
       }

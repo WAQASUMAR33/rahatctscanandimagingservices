@@ -24,6 +24,17 @@ export function formatReportDate(dateInput) {
   return `${day} ${month} ${year} - ${pad(hours24)}:${mins} ${ampm}`;
 }
 
+export function resolveReportScanDate(report = {}) {
+  return (
+    report.scan_completed_at ||
+    report.scan_date ||
+    report.order_created_at ||
+    report.registered_at ||
+    report.created_at ||
+    null
+  );
+}
+
 export function buildReportProcedureTitle(report = {}) {
   if (Array.isArray(report.ordered_tests) && report.ordered_tests.length > 0) {
     return report.ordered_tests
@@ -96,14 +107,15 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     qrUrl ? generateQrDataUrl(qrUrl, 220) : Promise.resolve(null),
   ]);
   const reportTimestamp = formatReportDate(report.finalized_at || report.updated_at || report.created_at);
+  const scanTimestamp = formatReportDate(resolveReportScanDate(report));
   const printTimestamp = formatReportDate(new Date());
   const procedureTitle = buildReportProcedureTitle(report);
 
   // Draws top branding header on page 1 (and continuation pages)
   const drawHeader = () => {
-    const headerTopY = 10;
-    const logoMaxW = 28;
-    const logoMaxH = 20;
+    const headerTopY = 8;
+    const logoMaxW = 44;
+    const logoMaxH = 30;
 
     if (logo?.dataUrl) {
       const ratio = Math.min(logoMaxW / logo.width, logoMaxH / logo.height);
@@ -113,50 +125,51 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
       doc.addImage(logo.dataUrl, 'PNG', marginX, offsetY, drawW, drawH);
     }
 
-    // Right clinical Report Reference Stamp Box
+    // Right clinical Report Reference Stamp Box (vertically centered with larger logo)
     const stampW = 38;
-    const stampH = 20;
+    const stampH = 21;
     const stampX = rightX - stampW;
+    const stampY = headerTopY + (logo ? (logoMaxH - stampH) / 2 : 0);
     doc.setDrawColor(30, 41, 59);
     doc.setLineWidth(0.3);
-    doc.rect(stampX, headerTopY, stampW, stampH);
+    doc.rect(stampX, stampY, stampW, stampH);
     doc.setFillColor(241, 245, 249);
-    doc.rect(stampX, headerTopY, stampW, 5.2, 'F');
-    doc.line(stampX, headerTopY + 5.2, stampX + stampW, headerTopY + 5.2);
+    doc.rect(stampX, stampY, stampW, 5.2, 'F');
+    doc.line(stampX, stampY + 5.2, stampX + stampW, stampY + 5.2);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
     doc.setTextColor(15, 23, 42);
-    doc.text('RADIOLOGY REPORT', stampX + stampW / 2, headerTopY + 3.6, { align: 'center' });
+    doc.text('RADIOLOGY REPORT', stampX + stampW / 2, stampY + 3.6, { align: 'center' });
 
     doc.setFontSize(7.2);
-    doc.text(String(report.report_id || 'RPT-0001'), stampX + stampW / 2, headerTopY + 10, { align: 'center' });
+    doc.text(String(report.report_id || 'RPT-0001'), stampX + stampW / 2, stampY + 10.2, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.6);
     doc.setTextColor(71, 85, 105);
-    doc.text(String(report.order_id || 'ORD-0001'), stampX + stampW / 2, headerTopY + 14.2, { align: 'center' });
+    doc.text(String(report.order_id || 'ORD-0001'), stampX + stampW / 2, stampY + 14.5, { align: 'center' });
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
     doc.setTextColor(11, 85, 116);
-    doc.text(String(report.status || 'Finalized').toUpperCase(), stampX + stampW / 2, headerTopY + 18.2, { align: 'center' });
+    doc.text(String(report.status || 'Finalized').toUpperCase(), stampX + stampW / 2, stampY + 18.8, { align: 'center' });
 
     // Center Branding Block (no extra receipt_header_note banner line)
     const centerBlockW = contentW - (logo ? logoMaxW + 4 : 6) - (stampW + 4);
     const centerX = marginX + (logo ? logoMaxW + 2 : 3) + centerBlockW / 2;
 
-    let hy = headerTopY + 4.5;
+    let hy = headerTopY + (logo ? 7.5 : 4.5);
     doc.setTextColor(0, 0, 0);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12.5);
+    doc.setFontSize(12.2);
     const nameLines = doc.splitTextToSize(hospitalName.toUpperCase(), centerBlockW);
     doc.text(nameLines, centerX, hy, { align: 'center' });
     hy += nameLines.length * 4.7;
 
     if (tagline) {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
+      doc.setFontSize(8.4);
       doc.setTextColor(15, 23, 42);
       const tagLines = doc.splitTextToSize(tagline, centerBlockW);
       doc.text(tagLines, centerX, hy, { align: 'center' });
@@ -165,7 +178,7 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
 
     if (address) {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.8);
+      doc.setFontSize(7.7);
       doc.setTextColor(30, 41, 59);
       const addrLines = doc.splitTextToSize(address, centerBlockW);
       doc.text(addrLines, centerX, hy, { align: 'center' });
@@ -177,18 +190,18 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
       .join('   |   ');
     if (contactBits) {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.4);
+      doc.setFontSize(7.3);
       doc.setTextColor(51, 65, 85);
       const contactLines = doc.splitTextToSize(contactBits, centerBlockW);
       doc.text(contactLines, centerX, hy, { align: 'center' });
       hy += contactLines.length * 3.3;
     }
 
-    const bottomY = Math.max(headerTopY + stampH + 2.5, hy + 1.5);
+    const bottomY = Math.max(stampY + stampH + 2.5, headerTopY + (logo ? logoMaxH : 0) + 1.5, hy + 1.5);
     doc.setDrawColor(0, 0, 0);
     doc.setLineWidth(0.65);
     doc.line(marginX, bottomY, rightX, bottomY);
-    return bottomY + 6;
+    return bottomY + 5.8;
   };
 
   let y = drawHeader();
@@ -229,26 +242,27 @@ export async function generateRadiologyReportPdfDoc({ branding = {}, report = {}
     ['Father/Husband Name:', guardianFormatted, 'Order #:', report.order_id || '—'],
     ['CNIC / ID:', report.cnic_or_id || '—', 'Accession #:', report.accession_number || '—'],
     ['Contact Number:', report.phone || '—', 'Report ID:', report.report_id || '—'],
-    ['Address:', report.address || '—', 'Printing Date:', printTimestamp],
+    ['Address:', report.address || '—', 'Scan Date:', scanTimestamp],
+    ['', '', 'Printing Date:', printTimestamp],
   ];
 
   doc.setFontSize(8.9);
   for (const [l1, v1, l2, v2] of pairedRows) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(30, 41, 59);
-    doc.text(l1, col1LabelX, y);
-    doc.text(l2, col2LabelX, y);
+    if (l1) doc.text(l1, col1LabelX, y);
+    if (l2) doc.text(l2, col2LabelX, y);
 
     const isBoldCol1 = l1 === 'Name:' || l1 === 'Patient ID:';
     doc.setFont('helvetica', isBoldCol1 ? 'bold' : 'normal');
     doc.setTextColor(0, 0, 0);
-    const w1 = doc.splitTextToSize(String(v1), 54);
-    doc.text(w1, col1ValX, y);
+    const w1 = v1 ? doc.splitTextToSize(String(v1), 54) : [];
+    if (w1.length) doc.text(w1, col1ValX, y);
 
     doc.setFont('helvetica', 'normal');
-    const w2 = doc.splitTextToSize(String(v2), rightX - col2ValX - 1);
-    doc.text(w2, col2ValX, y);
-    y += Math.max(4.6, Math.max(w1.length, w2.length) * 4.1 + 0.6);
+    const w2 = v2 ? doc.splitTextToSize(String(v2), rightX - col2ValX - 1) : [];
+    if (w2.length) doc.text(w2, col2ValX, y);
+    y += Math.max(4.6, Math.max(w1.length, w2.length, 1) * 4.1 + 0.6);
   }
 
   y += 1.0;

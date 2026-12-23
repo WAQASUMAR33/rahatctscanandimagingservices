@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import RichTextDisplay from '@/components/RichTextDisplay';
 import { stripHtmlToText } from '@/lib/utils/richText';
-import { buildReportProcedureTitle, formatReportDate } from '@/lib/pdf/radiologyReportPdf';
+import { buildReportProcedureTitle, formatReportDate, resolveReportScanDate } from '@/lib/pdf/radiologyReportPdf';
 import { buildPublicReportUrl, generateQrDataUrl } from '@/lib/utils/qrCode';
 
 /**
@@ -24,6 +24,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {}, p
     .join('  |  ');
 
   const reportTimestamp = formatReportDate(report.finalized_at || report.updated_at || report.created_at);
+  const scanTimestamp = formatReportDate(resolveReportScanDate(report));
   const printTimestamp = formatReportDate(new Date());
   const procedureTitle = buildReportProcedureTitle(report);
   const historyContent = stripHtmlToText(report.clinical_indication)
@@ -80,7 +81,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {}, p
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: branding.logo_url ? '82px 1fr 118px' : '1fr 118px' },
+            gridTemplateColumns: { xs: '1fr', sm: branding.logo_url ? '132px 1fr 118px' : '1fr 118px' },
             alignItems: 'center',
             gap: 1.5,
             pb: 1.4,
@@ -93,7 +94,7 @@ export default function PrintableRadiologyReport({ branding = {}, report = {}, p
                 component="img"
                 src={branding.logo_url}
                 alt={hospitalName}
-                sx={{ height: 60, maxWidth: 82, objectFit: 'contain' }}
+                sx={{ height: 92, maxWidth: 132, objectFit: 'contain' }}
               />
             </Box>
           )}
@@ -220,6 +221,12 @@ export default function PrintableRadiologyReport({ branding = {}, report = {}, p
               <Box sx={{ color: '#1e293b' }}>Address:</Box>
               <Box>{report.address || '—'}</Box>
             </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
+              <Box sx={{ color: '#1e293b' }}>Scan Date:</Box>
+              <Box>{scanTimestamp}</Box>
+            </Box>
+
+            <Box sx={{ display: { xs: 'none', sm: 'block' } }} />
             <Box sx={{ display: 'grid', gridTemplateColumns: '105px 1fr', gap: 0.75 }}>
               <Box sx={{ color: '#1e293b' }}>Printing Date:</Box>
               <Box>{printTimestamp}</Box>
