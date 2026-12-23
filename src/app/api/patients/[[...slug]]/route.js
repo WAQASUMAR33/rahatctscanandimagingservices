@@ -50,6 +50,7 @@ export async function GET(request, context) {
     if (auth.error) return auth.error;
     try {
       await ensurePatientGuardianSchema();
+      await ensureOrderStatusSchema();
       const status = searchParams.get('status');
       const search = searchParams.get('search');
       const assignedToMe = searchParams.get('assignedToMe');
@@ -104,12 +105,14 @@ export async function GET(request, context) {
                 po.test_id_snapshot, po.test_title_snapshot,
                 ${billingCols}
                 po.priority, po.scan_status, po.technician_notes,
+                po.dicom_resend_comment, po.dicom_resend_requested_by, po.dicom_resend_requested_at,
                 po.assigned_technician_id, po.assigned_radiologist_id,
                 po.patient_verified_at, po.scan_started_at, po.scan_completed_at,
                 po.report_collected_at, po.report_collected_by_name, po.created_at, po.updated_at,
                 p.patient_id, p.full_name AS patient_name, p.guardian_relation, p.guardian_name, p.age, p.gender, p.phone, p.referred_by, p.clinical_history,
                 tech.full_name AS technician_name,
                 rad.full_name AS radiologist_name,
+                rreq.full_name AS dicom_resend_requested_by_name,
                 reg.full_name AS registered_by_name,
                 ds.id AS study_db_id, ds.study_uid, ds.verification_status AS study_verification_status,
                 ds.instance_count, ds.source_type AS study_source_type,
@@ -120,13 +123,14 @@ export async function GET(request, context) {
          JOIN patients p ON p.id = po.patient_db_id
          LEFT JOIN users tech ON tech.id = po.assigned_technician_id
          LEFT JOIN users rad ON rad.id = po.assigned_radiologist_id
+         LEFT JOIN users rreq ON rreq.id = po.dicom_resend_requested_by
          LEFT JOIN users reg ON reg.id = po.registered_by
          LEFT JOIN dicom_studies ds ON ds.order_db_id = po.id
          LEFT JOIN zip_archives za ON za.order_db_id = po.id
          LEFT JOIN drive_uploads du ON du.order_db_id = po.id
          LEFT JOIN radiology_reports rr ON rr.order_db_id = po.id
          ${whereSql}
-         ORDER BY po.id DESC LIMIT 100`,
+         ORDER BY CASE WHEN po.scan_status = 'Resend DICOM' THEN 0 ELSE 1 END ASC, po.id DESC LIMIT 100`,
         params
       );
 
@@ -883,7 +887,13 @@ export async function PATCH(request, context) {
 
       if (action === 'dicom_done') {
         nextStatus = 'DICOM Done';
-        updates.push('scan_status = ?', 'scan_completed_at = NOW()');
+        updates.push(
+          'scan_status = ?',
+          'scan_completed_at = NOW()',
+          'dicom_resend_comment = NULL',
+          'dicom_resend_requested_by = NULL',
+          'dicom_resend_requested_at = NULL'
+        );
         params.push(nextStatus);
         if (!order.assigned_technician_id && auth.user.role === 'Technician') {
           updates.push('assigned_technician_id = ?');
@@ -971,6 +981,56 @@ export async function PATCH(request, context) {
     } catch (err) {
       console.error('[Patients] Scan workflow error:', err);
       return NextResponse.json({ message: 'Failed to update scan workflow.' }, { status: 500 });
+    }
+  }
+
+  // PATCH /api/patients/orders/:id/request-resend-dicom — Radiologist/Admin asks Technologist to resend DICOM with comment
+  if (sub === 'request-resend-dicom') {
+    const auth = await requireAuth(request, ['Admin', 'Radiologist']);
+    if (auth.error) return auth.error;
+    try {
+      await ensureOrderStatusSchema();
+      const { comment = '' } = await request.json().catch(() => ({}));
+      const trimmedComment = String(comment || '').trim().slice(0, 1000);
+      if (!trimmedComment) {
+        return NextResponse.json(
+          { message: 'Please enter a comment explaining what is missing or needs to be resent.' },
+          { status: 400 }
+        );
+      }
+
+      const [[order]] = await pool.query('SELECT * FROM patient_orders WHERE id = ?', [id]);
+      if (!order) return NextResponse.json({ message: 'Patient order not found.' }, { status: 404 });
+
+      await pool.query(
+        `UPDATE patient_orders
+         SET scan_status = 'Resend DICOM',
+             dicom_resend_comment = ?,
+             dicom_resend_requested_by = ?,
+             dicom_resend_requested_at = NOW()
+         WHERE id = ?`,
+        [trimmedComment, auth.user.id, id]
+      );
+
+      await logActivity({
+        request,
+        user: auth.user,
+        action: 'DICOM_RESEND_REQUESTED',
+        module: 'Radiology Workflow',
+        entityType: 'Order',
+        entityId: order.order_id,
+        oldValues: { scan_status: order.scan_status },
+        newValues: { scan_status: 'Resend DICOM', dicom_resend_comment: trimmedComment },
+      });
+
+      const [[updated]] = await pool.query('SELECT * FROM patient_orders WHERE id = ?', [id]);
+      return NextResponse.json({
+        message: 'Resend DICOM request sent to Technologist.',
+        order: updated,
+      });
+    } catch (err) {
+      console.error('[Patients] Request resend DICOM error:', err);
+      return NextResponse.json({ message: 'Failed to send DICOM resend request.' }, { status: 500 });
     }
   }
 

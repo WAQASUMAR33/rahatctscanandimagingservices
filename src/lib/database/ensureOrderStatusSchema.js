@@ -16,6 +16,7 @@ export function ensureOrderStatusSchema() {
         const hasAll =
           colType.includes("'Pending'") &&
           colType.includes("'DICOM Done'") &&
+          colType.includes("'Resend DICOM'") &&
           colType.includes("'Roll Back'") &&
           colType.includes("'Deleted'") &&
           colDefault === 'Pending';
@@ -30,6 +31,7 @@ export function ensureOrderStatusSchema() {
                'In Progress',
                'Scan Completed',
                'DICOM Done',
+               'Resend DICOM',
                'Images Verified',
                'Ready for Reporting',
                'Reported',
@@ -38,6 +40,19 @@ export function ensureOrderStatusSchema() {
                'Deleted'
              ) NOT NULL DEFAULT 'Pending'`
           );
+        }
+
+        // Ensure Radiologist -> Technologist DICOM resend comment tracking columns exist
+        const [allCols] = await pool.query('SHOW COLUMNS FROM `patient_orders`');
+        const colNames = new Set((allCols || []).map((c) => c.Field));
+        if (!colNames.has('dicom_resend_comment')) {
+          await pool.query('ALTER TABLE `patient_orders` ADD COLUMN `dicom_resend_comment` TEXT NULL AFTER `technician_notes`');
+        }
+        if (!colNames.has('dicom_resend_requested_by')) {
+          await pool.query('ALTER TABLE `patient_orders` ADD COLUMN `dicom_resend_requested_by` INT NULL AFTER `dicom_resend_comment`');
+        }
+        if (!colNames.has('dicom_resend_requested_at')) {
+          await pool.query('ALTER TABLE `patient_orders` ADD COLUMN `dicom_resend_requested_at` DATETIME NULL AFTER `dicom_resend_requested_by`');
         }
       } catch (err) {
         orderStatusSchemaPromise = null;

@@ -37,6 +37,7 @@ const STATUS_TONE_MAP = {
   'In Progress': 'warning',
   'Scan Completed': 'primary',
   'DICOM Done': 'success',
+  'Resend DICOM': 'error',
   'Roll Back': 'warning',
   Deleted: 'error',
   'Images Verified': 'secondary',
@@ -65,7 +66,7 @@ const STATUS_TONE_MAP = {
   Purged: 'neutral',
 };
 
-const LIVE_PULSE_STATUSES = new Set(['Pending', 'Waiting', 'In Progress', 'Connected', 'Active', 'STAT']);
+const LIVE_PULSE_STATUSES = new Set(['Pending', 'Waiting', 'In Progress', 'Resend DICOM', 'Connected', 'Active', 'STAT']);
 
 export default function StatusChip({ status, size = 'small' }) {
   const toneKey = STATUS_TONE_MAP[status] || 'neutral';

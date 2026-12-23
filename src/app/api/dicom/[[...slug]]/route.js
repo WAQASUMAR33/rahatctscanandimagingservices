@@ -172,6 +172,7 @@ export async function GET(request, context) {
     if (auth.error) return auth.error;
     try {
       await ensureStorageRetentionSchema();
+      await ensureOrderStatusSchema();
       const matchStatus = searchParams.get('matchStatus');
       const verificationStatus = searchParams.get('verificationStatus');
       const excludeFinalized = searchParams.get('excludeFinalized');
@@ -183,6 +184,7 @@ export async function GET(request, context) {
       const patientStatusExpr = `
         CASE
           WHEN po.id IS NULL THEN 'Pending'
+          WHEN po.scan_status = 'Resend DICOM' THEN 'Resend DICOM'
           WHEN po.scan_status = 'Deleted' THEN 'Deleted'
           WHEN po.scan_status = 'Roll Back' THEN 'Roll Back'
           WHEN po.scan_status = 'Collected' THEN 'Received'
@@ -219,6 +221,8 @@ export async function GET(request, context) {
         `SELECT ds.*,
                 p.patient_id, p.full_name AS patient_name, p.age, p.gender,
                 po.order_id, po.test_id_snapshot, po.test_title_snapshot, po.scan_status,
+                po.dicom_resend_comment, po.dicom_resend_requested_at,
+                rreq.full_name AS dicom_resend_requested_by_name,
                 (${patientStatusExpr}) AS patient_status,
                 rr.id AS report_db_id, rr.report_id, rr.status AS report_status,
                 v.full_name AS verified_by_name,
@@ -227,12 +231,17 @@ export async function GET(request, context) {
          FROM dicom_studies ds
          LEFT JOIN patients p ON p.id = ds.patient_db_id
          LEFT JOIN patient_orders po ON po.id = ds.order_db_id
+         LEFT JOIN users rreq ON rreq.id = po.dicom_resend_requested_by
          LEFT JOIN radiology_reports rr ON rr.order_db_id = ds.order_db_id
          LEFT JOIN users v ON v.id = ds.verified_by
          LEFT JOIN zip_archives za ON za.study_db_id = ds.id
          LEFT JOIN drive_uploads du ON du.study_db_id = ds.id
          ${whereSql}
-         ORDER BY CASE WHEN ds.order_db_id IS NULL OR ds.match_status <> 'Matched' THEN 0 ELSE 1 END ASC, ds.id DESC
+         ORDER BY CASE
+           WHEN po.scan_status = 'Resend DICOM' THEN 0
+           WHEN ds.order_db_id IS NULL OR ds.match_status <> 'Matched' THEN 1
+           ELSE 2
+         END ASC, ds.id DESC
          LIMIT 100`,
         params
       );
@@ -2194,7 +2203,10 @@ export async function PATCH(request, context) {
           `UPDATE patient_orders
            SET scan_status = 'DICOM Done',
                scan_completed_at = COALESCE(scan_completed_at, NOW()),
-               assigned_technician_id = COALESCE(assigned_technician_id, ?)
+               assigned_technician_id = COALESCE(assigned_technician_id, ?),
+               dicom_resend_comment = NULL,
+               dicom_resend_requested_by = NULL,
+               dicom_resend_requested_at = NULL
            WHERE id = ?`,
           [auth.user.role === 'Technician' ? auth.user.id : null, study.order_db_id]
         );

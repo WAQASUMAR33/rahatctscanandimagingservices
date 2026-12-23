@@ -60,6 +60,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import BoltIcon from '@mui/icons-material/Bolt';
 import CloudDoneIcon from '@mui/icons-material/CloudDone';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import ReplayIcon from '@mui/icons-material/Replay';
 import api, { getAuthFileUrl } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 import { useBranding } from '@/context/BrandingContext';
@@ -874,6 +875,140 @@ function RadiantLaunchBanner({ protocolUrl, patientLabel, error, onDismiss }) {
   );
 }
 
+const RESEND_DICOM_PRESETS = [
+  'Some images / slices are missing in DICOM study — please resend complete scan.',
+  'Bone / Soft tissue reconstruction series is missing — please resend.',
+  'Coronal / Sagittal MPR series is missing — please resend.',
+  'Contrast phase (Arterial / Venous / Delayed) images are missing.',
+  'Motion artifact / incomplete scan — please resend or verify study.',
+];
+
+function RequestResendDicomDialog({ open, order, onClose, onSubmitted }) {
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setComment(order?.dicom_resend_comment || '');
+      setError('');
+    }
+  }, [open, order]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const trimmed = comment.trim();
+    if (!trimmed) {
+      setError('Please enter a comment for the Technologist (e.g., which images or series are missing).');
+      return;
+    }
+    if (!order?.id) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await api.patch(`/patients/orders/${order.id}/request-resend-dicom`, {
+        comment: trimmed,
+      });
+      onSubmitted?.(res.data?.message || 'Resend DICOM request sent to Technologist.', order);
+      onClose?.();
+    } catch (err) {
+      setError(err?.response?.data?.message || 'Failed to send resend DICOM request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 0 } }}>
+      <form onSubmit={handleSubmit}>
+        <DialogTitle sx={{ pb: 1, borderBottom: '1px solid #e2e8f0' }}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <ReplayIcon color="warning" />
+            <Box>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ color: '#07364a' }}>
+                Request Technologist to Resend DICOM
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Moves patient back to Technologist queue with your comment highlighted
+              </Typography>
+            </Box>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers>
+          {order && (
+            <Box sx={{ p: 1.5, mb: 2, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <Typography variant="body2" fontWeight={700}>
+                {order.patient_name} ({order.patient_id})
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                {order.order_id} · {order.test_title_snapshot || 'CT Scan'}
+              </Typography>
+            </Box>
+          )}
+          {error && (
+            <Alert severity="error" sx={{ mb: 2, borderRadius: 0 }}>
+              {error}
+            </Alert>
+          )}
+          <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+            Quick Reasons (click to fill):
+          </Typography>
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+            {RESEND_DICOM_PRESETS.map((preset) => (
+              <Chip
+                key={preset}
+                size="small"
+                label={preset.replace(/\s*—.*$/, '')}
+                variant="outlined"
+                onClick={() => {
+                  setError('');
+                  setComment((prev) => (prev.trim() ? `${prev.trim()}\n${preset}` : preset));
+                }}
+                sx={{
+                  borderRadius: 0,
+                  fontSize: '0.72rem',
+                  cursor: 'pointer',
+                  '&:hover': { bgcolor: '#fffbeb', borderColor: '#d97706' },
+                }}
+              />
+            ))}
+          </Stack>
+          <TextField
+            fullWidth
+            required
+            multiline
+            minRows={3}
+            maxRows={6}
+            label="Comment for Technologist"
+            placeholder="Example: Some axial slices are missing in the DICOM study. Please resend the complete scan from the CT workstation."
+            value={comment}
+            onChange={(e) => {
+              setComment(e.target.value);
+              if (error) setError('');
+            }}
+            InputProps={{ sx: { borderRadius: 0 } }}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+          <Button onClick={onClose} disabled={submitting} sx={{ borderRadius: 0 }}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            color="warning"
+            startIcon={<ReplayIcon />}
+            disabled={submitting || !comment.trim()}
+            sx={{ borderRadius: 0, fontWeight: 700 }}
+          >
+            {submitting ? 'Sending Request...' : 'Send Resend Request'}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
 export function RadiologistDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState(null);
@@ -883,9 +1018,11 @@ export function RadiologistDashboardPage() {
   const [priorityFilter, setPriorityFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [resendOrder, setResendOrder] = useState(null);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const radiant = useRadiantLauncher();
 
-  useEffect(() => {
+  const loadDashboard = useCallback(() => {
     Promise.all([
       api.get('/dashboard/summary'),
       api.get('/patients/orders', { params: { status: 'DICOM Done', reportStatus: 'Pending' } }),
@@ -894,6 +1031,10 @@ export function RadiologistDashboardPage() {
       setOrders(ordRes.data.orders || []);
     });
   }, []);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
 
   const filteredOrders = filterPatientRecords(
     orders,
@@ -978,7 +1119,19 @@ export function RadiologistDashboardPage() {
                     <TableCell>{o.study_db_id ? <StatusChip status={o.study_verification_status || 'Pending'} /> : 'Awaiting Images'}</TableCell>
                     <TableCell><StatusChip status={o.report_status || o.scan_status} /></TableCell>
                     <TableCell align="right">
-                      <Stack direction="row" spacing={0.8} justifyContent="flex-end">
+                      <Stack direction="row" spacing={0.8} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                        <Tooltip title="Ask Technologist to resend DICOM images with comment">
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            startIcon={<ReplayIcon />}
+                            onClick={() => setResendOrder(o)}
+                            sx={{ borderRadius: 0 }}
+                          >
+                            Resend DICOM
+                          </Button>
+                        </Tooltip>
                         <Tooltip title={o.study_db_id ? 'Open CT study directly in RadiAnt DICOM Viewer Desktop' : 'Awaiting CT scan images'}>
                           <span>
                             <Button
@@ -987,6 +1140,7 @@ export function RadiologistDashboardPage() {
                               startIcon={<OpenInNewIcon />}
                               disabled={!o.study_db_id || radiant.launchingStudyId === o.study_db_id}
                               onClick={() => radiant.openInRadiant(o.study_db_id, `${o.patient_name} (${o.order_id})`)}
+                              sx={{ borderRadius: 0 }}
                             >
                               {radiant.launchingStudyId === o.study_db_id ? 'Opening...' : 'Open in RadiAnt'}
                             </Button>
@@ -1004,6 +1158,19 @@ export function RadiologistDashboardPage() {
           </TableContainer>
         </CardContent>
       </Card>
+
+      <RequestResendDicomDialog
+        open={Boolean(resendOrder)}
+        order={resendOrder}
+        onClose={() => setResendOrder(null)}
+        onSubmitted={(msg) => {
+          setSnackbar({ open: true, message: msg, severity: 'success' });
+          loadDashboard();
+        }}
+      />
+      <Snackbar open={snackbar.open} autoHideDuration={4500} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled" sx={{ borderRadius: 0 }}>{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }
@@ -1162,6 +1329,8 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
   const [menuOrder, setMenuOrder] = useState(null);
   const [previewReport, setPreviewReport] = useState(null);
   const [loadingPreviewId, setLoadingPreviewId] = useState(null);
+  const [resendOrder, setResendOrder] = useState(null);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const radiant = useRadiantLauncher();
 
   const handleOpenActionsMenu = (event, orderRow) => {
@@ -1686,6 +1855,24 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
             secondaryTypographyProps={{ variant: 'caption' }}
           />
         </MenuItem>
+
+        <Divider sx={{ my: 0.5 }} />
+
+        <MenuItem
+          onClick={() => {
+            const target = menuOrder;
+            handleCloseActionsMenu();
+            if (target) setResendOrder(target);
+          }}
+        >
+          <ListItemIcon><ReplayIcon fontSize="small" color="warning" /></ListItemIcon>
+          <ListItemText
+            primary="Request Resend DICOM"
+            secondary="Ask Technologist to resend with comment"
+            primaryTypographyProps={{ variant: 'body2', fontWeight: 700, color: 'warning.dark' }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
       </Menu>
 
       <RadiologyReportPreviewDialog
@@ -1694,6 +1881,20 @@ export function RadiologistQueuePage({ mode = 'queue' }) {
         isDraft={previewReport?.status !== 'Finalized'}
         report={previewReport}
       />
+
+      <RequestResendDicomDialog
+        open={Boolean(resendOrder)}
+        order={resendOrder}
+        onClose={() => setResendOrder(null)}
+        onSubmitted={(msg) => {
+          setSnackbar({ open: true, message: msg, severity: 'success' });
+          loadData();
+        }}
+      />
+
+      <Snackbar open={snackbar.open} autoHideDuration={4500} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled" sx={{ borderRadius: 0 }}>{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }
@@ -1920,6 +2121,7 @@ export function ReportEditorPage() {
   const [saving, setSaving] = useState(false);
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [resendDialogOpen, setResendDialogOpen] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   // Custom Saved Templates + Side-by-Side Split CT Viewer
@@ -2094,6 +2296,17 @@ export function ReportEditorPage() {
             >
               Preview Report
             </Button>
+            {selectedOrder && (
+              <Button
+                variant="outlined"
+                color="warning"
+                startIcon={<ReplayIcon />}
+                onClick={() => setResendDialogOpen(true)}
+                sx={{ borderRadius: 0, fontWeight: 700 }}
+              >
+                Request Resend DICOM
+              </Button>
+            )}
             {selectedOrder?.study_db_id && (
               <Button
                 variant={splitActive ? 'contained' : 'outlined'}
@@ -2310,6 +2523,16 @@ export function ReportEditorPage() {
         report={previewReportData}
       />
 
+      <RequestResendDicomDialog
+        open={resendDialogOpen}
+        order={selectedOrder}
+        onClose={() => setResendDialogOpen(false)}
+        onSubmitted={(msg) => {
+          setSnackbar({ open: true, message: msg, severity: 'success' });
+          api.get('/patients/orders').then((res) => setOrders(res.data.orders || []));
+        }}
+      />
+
       <ReportTemplatesDialog
         open={templatesDialogOpen}
         onClose={() => setTemplatesDialogOpen(false)}
@@ -2354,6 +2577,8 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
   const [previewReport, setPreviewReport] = useState(null);
   const [menuAnchorEl, setMenuAnchorEl] = useState(null);
   const [menuReport, setMenuReport] = useState(null);
+  const [resendOrder, setResendOrder] = useState(null);
+  const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
   const [prefetchSnap, setPrefetchSnap] = useState(() => studyPrefetchManager.getSnapshot());
   const radiant = useRadiantLauncher();
 
@@ -2781,6 +3006,25 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
             secondaryTypographyProps={{ variant: 'caption' }}
           />
         </MenuItem>
+
+        <Divider sx={{ my: 0.5 }} />
+
+        <MenuItem
+          disabled={!menuReport?.order_db_id}
+          onClick={() => {
+            const target = menuReport ? { ...menuReport, id: menuReport.order_db_id } : null;
+            handleCloseActionsMenu();
+            if (target) setResendOrder(target);
+          }}
+        >
+          <ListItemIcon><ReplayIcon fontSize="small" color="warning" /></ListItemIcon>
+          <ListItemText
+            primary="Request Resend DICOM"
+            secondary="Ask Technologist to resend with comment"
+            primaryTypographyProps={{ variant: 'body2', fontWeight: 700, color: 'warning.dark' }}
+            secondaryTypographyProps={{ variant: 'caption' }}
+          />
+        </MenuItem>
       </Menu>
 
       <RadiologyReportPreviewDialog
@@ -2789,6 +3033,20 @@ export function RadiologistReportsListPage({ mode = 'history' }) {
         isDraft={previewReport?.status !== 'Finalized'}
         report={previewReport}
       />
+
+      <RequestResendDicomDialog
+        open={Boolean(resendOrder)}
+        order={resendOrder}
+        onClose={() => setResendOrder(null)}
+        onSubmitted={(msg) => {
+          setSnackbar({ open: true, message: msg, severity: 'success' });
+          load();
+        }}
+      />
+
+      <Snackbar open={snackbar.open} autoHideDuration={4500} onClose={() => setSnackbar((s) => ({ ...s, open: false }))}>
+        <Alert severity={snackbar.severity} variant="filled" sx={{ borderRadius: 0 }}>{snackbar.message}</Alert>
+      </Snackbar>
     </Box>
   );
 }

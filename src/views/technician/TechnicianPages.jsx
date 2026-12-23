@@ -526,9 +526,9 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
 
   const load = useCallback(async () => {
     const params = {};
-    if (mode === 'new') params.status = 'Pending,Registered';
+    if (mode === 'new') params.status = 'Pending,Registered,Resend DICOM';
     if (mode === 'assigned') params.assignedToMe = 'true';
-    if (mode === 'pending') params.status = 'Pending,Registered,Verified,In Progress';
+    if (mode === 'pending') params.status = 'Pending,Registered,Resend DICOM,Verified,In Progress';
     const [oRes, rRes] = await Promise.all([
       api.get('/patients/orders', { params }),
       api.get('/users/staff-directory', { params: { role: 'Radiologist' } }),
@@ -682,10 +682,16 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
     { search, dateFrom, dateTo, selects: { scan_status: statusFilter, priority: priorityFilter } },
     { getDateValue: (o) => o.created_at }
   );
+  const resendOrdersCount = orders.filter((o) => o.scan_status === 'Resend DICOM').length;
 
   return (
     <Box>
       <PageHeader title={title} subtitle={subtitle} />
+      {resendOrdersCount > 0 && (
+        <Alert severity="error" sx={{ mb: 2, borderRadius: 0, border: '1px solid #fca5a5' }}>
+          <strong>DICOM Resend Requested by Radiologist ({resendOrdersCount}):</strong> Please review the highlighted patient(s) below, resend the complete CT DICOM study from the workstation, and click <strong>DICOM Done</strong> once uploaded.
+        </Alert>
+      )}
       <Alert severity="info" sx={{ mb: 2 }}>
         Technologist workflow uses registered Patient ID, Accession Number, and Test ID directly from Reception. Financial
         billing &amp; radiology report modification are strictly restricted for this role.
@@ -698,7 +704,7 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
             onSearchChange={setSearch}
             searchPlaceholder="Search patient name, Patient ID, Order ID, Accession #, or test..."
             selectFilters={[
-              ...(mode !== 'new'
+              ...(mode !== 'new' || resendOrdersCount > 0
                 ? [
                     {
                       key: 'scan_status',
@@ -734,11 +740,23 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order / Accession</TableCell><TableCell>Test</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell><TableCell>Radiologist</TableCell><TableCell align="right">Hitachi CT Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {filteredOrders.map((o) => (
-                  <TableRow key={o.id} hover>
+                {filteredOrders.map((o) => {
+                  const isResend = o.scan_status === 'Resend DICOM';
+                  return (
+                  <TableRow key={o.id} hover sx={isResend ? { bgcolor: '#fef2f2', '&:hover': { bgcolor: '#fee2e2 !important' } } : undefined}>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700}>{o.patient_name} ({o.patient_id})</Typography>
                       <Typography variant="caption" color="text.secondary">{o.order_id} · ACC: {o.accession_number} · {o.age}y/{o.gender}</Typography>
+                      {isResend && o.dicom_resend_comment && (
+                        <Box sx={{ mt: 0.75, p: 0.85, bgcolor: '#ffffff', border: '1px solid #fca5a5', borderLeft: '3px solid #dc2626' }}>
+                          <Typography variant="caption" sx={{ fontWeight: 800, color: '#b91c1c', display: 'block' }}>
+                            Radiologist Request{o.dicom_resend_requested_by_name ? ` (${o.dicom_resend_requested_by_name})` : ''}{o.dicom_resend_requested_at ? ` · ${formatDateTime(o.dicom_resend_requested_at)}` : ''}:
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: '#7f1d1d', whiteSpace: 'pre-line', display: 'block', mt: 0.2 }}>
+                            {o.dicom_resend_comment}
+                          </Typography>
+                        </Box>
+                      )}
                     </TableCell>
                     <TableCell>
                       <OrderedTestsList
@@ -822,7 +840,8 @@ export function TechnicianWorkflowPage({ mode = 'all' }) {
                       </Stack>
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
                 {filteredOrders.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
@@ -1152,6 +1171,16 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
         }
       />
 
+      {/* Radiologist DICOM Resend Alert Banner */}
+      {studies.some((s) => s.patient_status === 'Resend DICOM') && (
+        <Alert severity="error" sx={{ mb: 2, borderRadius: 0, border: '1px solid #fca5a5' }}>
+          <strong>
+            DICOM Resend Requested by Radiologist ({studies.filter((s) => s.patient_status === 'Resend DICOM').length}):
+          </strong>{' '}
+          Please read the Radiologist comment on the highlighted row(s) below, resend the complete scan from the CT workstation/Orthanc, and change status to <strong>DICOM Done</strong> once uploaded.
+        </Alert>
+      )}
+
       {/* Live Upload Progress Banner — shown automatically whenever CT slices are uploading to cloud storage */}
       {activeUploads.length > 0 && (
         <Card
@@ -1280,11 +1309,23 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
             <Table size="small">
               <TableHead><TableRow><TableCell>Patient / Order</TableCell><TableCell>Test / Study UID</TableCell><TableCell>Source / Files</TableCell><TableCell>Match</TableCell><TableCell>Patient Status</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
               <TableBody>
-                {filteredStudies.map((s) => (
-                  <TableRow key={s.id} hover>
+                {filteredStudies.map((s) => {
+                  const isResend = s.patient_status === 'Resend DICOM';
+                  return (
+                  <TableRow key={s.id} hover sx={isResend ? { bgcolor: '#fef2f2', '&:hover': { bgcolor: '#fee2e2 !important' } } : undefined}>
                     <TableCell>
                       <Typography variant="body2" fontWeight={700}>{s.patient_name || s.patient_name_dicom || 'Unmatched'}</Typography>
                       <Typography variant="caption" color="text.secondary">{s.patient_id || s.patient_id_dicom || '—'} · {s.order_id || 'Unlinked'}</Typography>
+                      {isResend && s.dicom_resend_comment && (
+                        <Box sx={{ mt: 0.75, p: 0.85, bgcolor: '#ffffff', border: '1px solid #fca5a5', borderLeft: '3px solid #dc2626', maxWidth: 340 }}>
+                          <Typography variant="caption" sx={{ fontWeight: 800, color: '#b91c1c', display: 'block' }}>
+                            Radiologist Request{s.dicom_resend_requested_by_name ? ` (${s.dicom_resend_requested_by_name})` : ''}{s.dicom_resend_requested_at ? ` · ${formatDateTime(s.dicom_resend_requested_at)}` : ''}:
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: '#7f1d1d', whiteSpace: 'pre-line', display: 'block', mt: 0.2 }}>
+                            {s.dicom_resend_comment}
+                          </Typography>
+                        </Box>
+                      )}
                     </TableCell>
                     <TableCell>
                       <OrderedTestsList
@@ -1313,18 +1354,19 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                             title={
                               s.match_status !== 'Matched' || !s.order_db_id
                                 ? 'Link this study to a registered patient first'
-                                : 'Change patient status from Pending to DICOM Done or Roll Back'
+                                : 'Change patient status to DICOM Done or Roll Back'
                             }
                           >
                             <span>
-                              <FormControl size="small" sx={{ minWidth: 155 }}>
+                              <FormControl size="small" sx={{ minWidth: 162 }}>
                                 <Select
-                                  value="Pending"
+                                  value={isResend ? 'Resend DICOM' : 'Pending'}
                                   disabled={s.match_status !== 'Matched' || !s.order_db_id || verifyingId === s.id}
                                   onChange={(e) => handleStatusChange(s, e.target.value)}
                                   sx={{ borderRadius: 0, fontSize: '0.82rem', fontWeight: 600, bgcolor: '#ffffff' }}
                                 >
-                                  <MenuItem value="Pending">Pending</MenuItem>
+                                  {isResend && <MenuItem value="Resend DICOM" disabled>Resend DICOM</MenuItem>}
+                                  {!isResend && <MenuItem value="Pending">Pending</MenuItem>}
                                   <MenuItem value="DICOM Done">DICOM Done</MenuItem>
                                   <MenuItem value="Roll Back">Roll Back</MenuItem>
                                 </Select>
@@ -1335,7 +1377,8 @@ export function TechnicianDicomStudiesPage({ mode = 'studies' }) {
                       )}
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
                 {filteredStudies.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}>No pending DICOM studies in this queue.</TableCell></TableRow>}
               </TableBody>
             </Table>
