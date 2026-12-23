@@ -397,11 +397,15 @@ export function sanitizeRichHtml(value = '') {
     return escapeHtml(decodeHtmlEntities(trimmed)).replace(/\r\n|\r|\n/g, '<br />');
   }
 
-  // Strip dangerous container tags completely
+  // Strip dangerous container tags, Office XML/conditional directives, and comments
   let cleaned = trimmed
+    .replace(/<!--\[if\s+gte\s+mso[\s\S]*?<!\[endif\]-->/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|iframe|object|embed|form|input|textarea|button|select|meta|link|svg|math)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|style|iframe|object|embed|form|input|textarea|button|select|meta|link|svg|math)[^>]*\/?>/gi, '');
+    .replace(/<!\[if[^\]]*\]>/gi, '')
+    .replace(/<!\[endif\]>/gi, '')
+    .replace(/<\/?(?:o|w|m|v):[^>]*>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|form|input|textarea|button|select|meta|link|svg|math|xml|title)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|form|input|textarea|button|select|meta|link|svg|math|xml|title)[^>]*\/?>/gi, '');
 
   // Filter every remaining tag against allowlist
   cleaned = cleaned.replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (match, rawTag, rawAttrs) => {
@@ -431,6 +435,333 @@ export function toEditorHtml(value = '') {
     .split('\n')
     .map((line) => (line.trim() ? `<p>${escapeHtml(line)}</p>` : '<p><br /></p>'));
   return paragraphs.join('');
+}
+
+const ORDERED_MARKER_RE = /^[\s\u00A0\t]*(?:\(?\d+[.)]|\(?[a-zA-Z]\)|\(?[ivxlcdmIVXLCDM]+[.)])[\s\u00A0\t]*/;
+const BULLET_ONLY_RE =
+  /^[\s\u00A0\t]*(?:[·∙•●○◦▪▫■□‣⁃–—*+➢➣➤➔►▸▹✓✔\uF000-\uF0FF]|-(?=\s)|o(?:[\t]|[\s\u00A0]{2,}))[\s\u00A0\t]*/;
+
+function classifyListMarker(markerText = '') {
+  const txt = decodeHtmlEntities(String(markerText || '')).trim();
+  if (!txt) return 'ul';
+  if (/^\(?\d+[.)]?$/.test(txt) || /^\(?[a-zA-Z][.)]$/.test(txt) || /^\(?[ivxlcdmIVXLCDM]+[.)]$/.test(txt)) {
+    return 'ol';
+  }
+  if (/^\(?\d+[.)][\s\u00A0\t]+/.test(markerText) || /^\(?[a-zA-Z]\)[ \u00A0\t]+/.test(markerText)) {
+    return 'ol';
+  }
+  return 'ul';
+}
+
+function stripLeadingMarkerFromDomNode(el) {
+  // Remove Word's explicit mso-list:Ignore marker spans first
+  let detectedMarker = '';
+  const ignoreSpans = Array.from(el.querySelectorAll('span')).filter((sp) =>
+    /mso-list\s*:\s*ignore/i.test(sp.getAttribute('style') || '')
+  );
+  if (ignoreSpans.length > 0) {
+    detectedMarker = ignoreSpans.map((sp) => sp.textContent || '').join(' ').trim();
+    ignoreSpans.forEach((sp) => sp.remove());
+  }
+
+  // Strip any remaining leading bullet/number prefix from the first text nodes
+  const walker = el.ownerDocument.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+  const textNodes = [];
+  let n;
+  while ((n = walker.nextNode())) {
+    textNodes.push(n);
+  }
+  const combined = textNodes.map((tn) => tn.nodeValue || '').join('');
+  const cleaned = stripLeadingListMarkersFromText(combined);
+  if (!detectedMarker) {
+    detectedMarker = combined.slice(0, Math.max(0, combined.length - cleaned.length)).trim();
+  }
+  let toRemove = combined.length - cleaned.length;
+  for (const tn of textNodes) {
+    if (toRemove <= 0) break;
+    const val = tn.nodeValue || '';
+    if (toRemove >= val.length) {
+      toRemove -= val.length;
+      tn.nodeValue = '';
+    } else {
+      tn.nodeValue = val.slice(toRemove);
+      toRemove = 0;
+    }
+  }
+  return detectedMarker;
+}
+
+function convertPlainTextToStructuredHtml(text = '') {
+  const lines = decodeHtmlEntities(String(text || ''))
+    .replace(/\r\n?/g, '\n')
+    .split('\n');
+
+  const out = [];
+  let activeList = null; // 'ul' | 'ol' | null
+  let listItems = [];
+
+  const flushList = () => {
+    if (activeList && listItems.length > 0) {
+      out.push(`<${activeList}>${listItems.map((it) => `<li>${escapeHtml(it)}</li>`).join('')}</${activeList}>`);
+    }
+    activeList = null;
+    listItems = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/[ \t]+$/g, '');
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+
+    if (ORDERED_MARKER_RE.test(trimmed) && /^\(?(?:\d+[.)]|[a-zA-Z]\))[\s\u00A0\t]+/.test(trimmed)) {
+      const content = stripLeadingListMarkersFromText(trimmed);
+      if (content) {
+        if (activeList !== 'ol') {
+          flushList();
+          activeList = 'ol';
+        }
+        listItems.push(content);
+        continue;
+      }
+    }
+
+    if (LEADING_LIST_MARKER_RE.test(trimmed) || WORD_O_BULLET_RE.test(trimmed) || BULLET_ONLY_RE.test(trimmed)) {
+      const content = stripLeadingListMarkersFromText(trimmed);
+      if (content) {
+        if (activeList !== 'ul') {
+          flushList();
+          activeList = 'ul';
+        }
+        listItems.push(content);
+        continue;
+      }
+    }
+
+    flushList();
+    out.push(`<p>${escapeHtml(trimmed)}</p>`);
+  }
+
+  flushList();
+  return out.join('');
+}
+
+/**
+ * Cleans and normalizes clipboard HTML/text pasted from Microsoft Word, Google Docs, or LibreOffice
+ * so original formatting (bold, italic, underline, headings, alignment, tables, and real bulleted/numbered lists)
+ * is faithfully preserved inside the Rich Text Editor.
+ */
+export function cleanWordPastedHtml(rawHtml = '', rawText = '') {
+  const html = String(rawHtml || '').trim();
+  const text = String(rawText || '').trim();
+
+  if (!html) {
+    return text ? convertPlainTextToStructuredHtml(text) : '';
+  }
+
+  // 1. Extract Microsoft Word / Windows clipboard fragment if present
+  let fragment = html;
+  const startFrag = fragment.indexOf('<!--StartFragment-->');
+  const endFrag = fragment.indexOf('<!--EndFragment-->');
+  if (startFrag !== -1 && endFrag > startFrag) {
+    fragment = fragment.slice(startFrag + '<!--StartFragment-->'.length, endFrag);
+  } else {
+    const bodyMatch = fragment.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+    if (bodyMatch) fragment = bodyMatch[1];
+  }
+
+  // 2. Strip Office XML/conditional metadata while keeping ![if !supportLists] inner marker spans for list detection
+  fragment = fragment
+    .replace(/<!--\[if\s+gte\s+mso[\s\S]*?<!\[endif\]-->/gi, '')
+    .replace(/<!--\[if\s+!supportLists\]-->/gi, '')
+    .replace(/<!--\[endif\]-->/gi, '')
+    .replace(/<!\[if\s+!supportLists\]>/gi, '')
+    .replace(/<!\[endif\]>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<o:p>\s*(?:&nbsp;|\u00A0)?\s*<\/o:p>/gi, '')
+    .replace(/<\/?(?:o|w|m|v):[^>]*>/gi, '')
+    .replace(/<(script|style|xml|title|meta|link|iframe|object|embed)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|xml|title|meta|link|iframe|object|embed)[^>]*\/?>/gi, '');
+
+  // 3. Browser DOM normalization (converts Word MsoListParagraph & inline styles into real semantic HTML)
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(`<div>${fragment}</div>`, 'text/html');
+      const root = doc.body.firstElementChild || doc.body;
+
+      // Remove empty/noise nodes
+      root.querySelectorAll('style, script, meta, link, title, xml, iframe, object, embed, svg').forEach((n) => n.remove());
+
+      // Normalize Word inline styles on <span>/<font> into semantic <strong>/<em>/<u> and clean noisy colors
+      const spans = Array.from(root.querySelectorAll('span, font'));
+      for (const sp of spans) {
+        const styleAttr = sp.getAttribute('style') || '';
+        const weight = getFontWeightFromAttrs(styleAttr);
+        const isItalic = /\bfont-style\s*:\s*italic/i.test(styleAttr);
+        const isUnderline = /\btext-decoration(?:-[a-z]+)?\s*:\s*[^;]*underline/i.test(styleAttr);
+
+        // Preserve intentional non-black colors only (strip Word's default black/windowtext noise)
+        const colorMatch = styleAttr.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
+        const rawColor = (colorMatch?.[1] || sp.getAttribute('color') || '').trim().toLowerCase();
+        const isDefaultBlack =
+          !rawColor ||
+          rawColor === 'windowtext' ||
+          rawColor === 'black' ||
+          rawColor === '#000' ||
+          rawColor === '#000000' ||
+          rawColor === 'rgb(0, 0, 0)' ||
+          rawColor === 'auto';
+
+        const keptStyles = [];
+        if (!isDefaultBlack && /^[#a-zA-Z0-9(),.\s%-]+$/.test(rawColor)) {
+          keptStyles.push(`color: ${rawColor}`);
+        }
+        const bgMatch = styleAttr.match(/\bbackground(?:-color)?\s*:\s*([^;]+)/i);
+        const rawBg = (bgMatch?.[1] || '').trim().toLowerCase();
+        if (
+          rawBg &&
+          rawBg !== 'white' &&
+          rawBg !== '#fff' &&
+          rawBg !== '#ffffff' &&
+          rawBg !== 'transparent' &&
+          rawBg !== 'window' &&
+          rawBg !== 'none' &&
+          /^[#a-zA-Z0-9(),.\s%-]+$/.test(rawBg)
+        ) {
+          keptStyles.push(`background-color: ${rawBg}`);
+        }
+
+        if (keptStyles.length > 0) {
+          sp.setAttribute('style', keptStyles.join('; '));
+        } else {
+          sp.removeAttribute('style');
+        }
+        sp.removeAttribute('color');
+        sp.removeAttribute('face');
+        sp.removeAttribute('size');
+
+        // Wrap semantic inline tags cleanly if style had bold/italic/underline
+        if (weight === 'bold' || isItalic || isUnderline) {
+          let innerTarget = sp;
+          if (weight === 'bold' && !sp.closest('strong, b')) {
+            const strong = doc.createElement('strong');
+            while (innerTarget.firstChild) strong.appendChild(innerTarget.firstChild);
+            innerTarget.appendChild(strong);
+            innerTarget = strong;
+          }
+          if (isItalic && !sp.closest('em, i')) {
+            const em = doc.createElement('em');
+            while (innerTarget.firstChild) em.appendChild(innerTarget.firstChild);
+            innerTarget.appendChild(em);
+            innerTarget = em;
+          }
+          if (isUnderline && !sp.closest('u')) {
+            const u = doc.createElement('u');
+            while (innerTarget.firstChild) u.appendChild(innerTarget.firstChild);
+            innerTarget.appendChild(u);
+          }
+        }
+      }
+
+      // Convert Word MsoListParagraph / mso-list paragraphs AND literal bullet/numbered <p>/<div> blocks into real <ul>/<ol>
+      const convertListsInContainer = (container) => {
+        const children = Array.from(container.children);
+        let activeListEl = null;
+        let activeListType = null;
+
+        for (const child of children) {
+          const tag = child.tagName.toLowerCase();
+          if (tag === 'div' || tag === 'blockquote' || tag === 'td' || tag === 'th') {
+            // Recurse into containers that hold block children
+            if (child.querySelector('p, div')) {
+              activeListEl = null;
+              activeListType = null;
+              convertListsInContainer(child);
+              continue;
+            }
+          }
+
+          if (tag === 'p' || tag === 'div') {
+            const cls = child.getAttribute('class') || '';
+            const style = child.getAttribute('style') || '';
+            const rawTextContent = (child.textContent || '').trim();
+            const isWordList = /MsoListParagraph/i.test(cls) || /mso-list\s*:/i.test(style);
+            const hasLiteralOrdered = /^\(?(?:\d+[.)]|[a-zA-Z]\))[\s\u00A0\t]+/.test(rawTextContent);
+            const hasLiteralBullet =
+              !hasLiteralOrdered &&
+              (LEADING_LIST_MARKER_RE.test(rawTextContent) || WORD_O_BULLET_RE.test(rawTextContent));
+
+            if (isWordList || hasLiteralOrdered || hasLiteralBullet) {
+              const marker = stripLeadingMarkerFromDomNode(child);
+              const listType = hasLiteralOrdered
+                ? 'ol'
+                : hasLiteralBullet
+                  ? 'ul'
+                  : classifyListMarker(marker);
+
+              // Skip completely empty list items
+              if (!(child.textContent || '').trim()) {
+                child.remove();
+                continue;
+              }
+
+              if (!activeListEl || activeListType !== listType) {
+                activeListEl = doc.createElement(listType);
+                activeListType = listType;
+                container.insertBefore(activeListEl, child);
+              }
+              const li = doc.createElement('li');
+              // Preserve text alignment if set on the list item
+              const alignMatch = style.match(/\btext-align\s*:\s*(left|center|right|justify)/i);
+              if (alignMatch) {
+                li.setAttribute('style', `text-align: ${alignMatch[1].toLowerCase()}`);
+              }
+              while (child.firstChild) li.appendChild(child.firstChild);
+              activeListEl.appendChild(li);
+              child.remove();
+              continue;
+            }
+          }
+
+          // Any non-list element breaks the current list group
+          activeListEl = null;
+          activeListType = null;
+        }
+      };
+
+      convertListsInContainer(root);
+
+      // Clean leftover Word styles on paragraphs/headings (keep text-align only, drop huge negative text-indent / mso margins)
+      root.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6, li').forEach((el) => {
+        const style = el.getAttribute('style') || '';
+        const alignMatch = style.match(/\btext-align\s*:\s*(left|center|right|justify)/i);
+        if (alignMatch) {
+          el.setAttribute('style', `text-align: ${alignMatch[1].toLowerCase()}`);
+        } else {
+          el.removeAttribute('style');
+        }
+        el.removeAttribute('class');
+      });
+
+      // Unwrap style-less <span>/<font> wrappers so edited HTML stays crisp
+      Array.from(root.querySelectorAll('span, font')).forEach((el) => {
+        if (!el.getAttribute('style') && el.parentNode) {
+          while (el.firstChild) el.parentNode.insertBefore(el.firstChild, el);
+          el.remove();
+        }
+      });
+
+      const normalized = sanitizeRichHtml(root.innerHTML);
+      if (stripHtmlToText(normalized)) return normalized;
+    } catch {
+      // Fall through to standard sanitizer below
+    }
+  }
+
+  return sanitizeRichHtml(fragment);
 }
 
 /**
