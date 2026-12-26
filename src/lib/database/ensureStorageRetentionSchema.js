@@ -19,8 +19,8 @@ export async function ensureStorageRetentionSchema() {
         if (!(await columnExists('dicom_config', 'retention_days'))) {
           await pool.query(
             `ALTER TABLE \`dicom_config\`
-             ADD COLUMN \`retention_days\` INT UNSIGNED NOT NULL DEFAULT 15 AFTER \`conformance_notes\`,
-             ADD COLUMN \`max_storage_gb\` DECIMAL(6,2) NOT NULL DEFAULT 40.00 AFTER \`retention_days\`,
+             ADD COLUMN \`retention_days\` INT UNSIGNED NOT NULL DEFAULT 10 AFTER \`conformance_notes\`,
+             ADD COLUMN \`max_storage_gb\` DECIMAL(6,2) NOT NULL DEFAULT 45.00 AFTER \`retention_days\`,
              ADD COLUMN \`auto_cleanup_enabled\` TINYINT(1) NOT NULL DEFAULT 1 AFTER \`max_storage_gb\`,
              ADD COLUMN \`last_cleanup_date\` DATE NULL DEFAULT NULL AFTER \`auto_cleanup_enabled\`,
              ADD COLUMN \`last_cleanup_at\` DATETIME NULL DEFAULT NULL AFTER \`last_cleanup_date\`,

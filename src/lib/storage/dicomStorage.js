@@ -75,8 +75,8 @@ export function diffDaysBetween(olderDateStr, newerDateStr) {
  * - Day 16 (2026-12-16, retention=15): keeps 2026-12-02 .. 2026-12-16 (purges 2026-12-01)
  * - Day 17 (2026-12-17, retention=15): keeps 2026-12-03 .. 2026-12-17 (purges 2026-12-02)
  */
-export function computeSlidingWindow(referenceDateStr, retentionDays = 15) {
-  const days = Math.max(1, Math.min(365, Number(retentionDays) || 15));
+export function computeSlidingWindow(referenceDateStr, retentionDays = 10) {
+  const days = Math.max(1, Math.min(365, Number(retentionDays) || 10));
   const today = DATE_RE.test(String(referenceDateStr || ''))
     ? String(referenceDateStr)
     : getClinicDateString();
@@ -234,8 +234,8 @@ export async function getRetentionPolicy() {
   );
   return {
     configId: cfg?.id || null,
-    retention_days: Number(cfg?.retention_days || 15),
-    max_storage_gb: Number(cfg?.max_storage_gb || 40),
+    retention_days: Number(cfg?.retention_days || 10),
+    max_storage_gb: Number(cfg?.max_storage_gb || 45),
     auto_cleanup_enabled: cfg ? Boolean(cfg.auto_cleanup_enabled) : true,
     last_cleanup_date: normalizeMysqlDate(cfg?.last_cleanup_date),
     last_cleanup_at: cfg?.last_cleanup_at || null,
